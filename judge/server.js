@@ -44,6 +44,7 @@ const cfg = {
   timeoutMin: Number(env.JUDGE_TIMEOUT_MIN) || 45,
   /* what it takes to file: the confidence, and a second run that agrees */
   minConfidence: env.JUDGE_MIN_CONFIDENCE ? Number(env.JUDGE_MIN_CONFIDENCE) : 0.7,
+  confirmConfidence: env.JUDGE_CONFIRM_CONFIDENCE ? Number(env.JUDGE_CONFIRM_CONFIDENCE) : 0.5,
   confirm: env.JUDGE_CONFIRM !== '0',
 };
 
@@ -52,7 +53,7 @@ if (missing.length) {
   console.error('feedback-judge: set ' + missing.map(k => ({ secret: 'FEEDBACK_SECRET', url: 'JUDGE_URL', model: 'JUDGE_MODEL' })[k]).join(', '));
   process.exit(1);
 }
-if (!(cfg.minConfidence >= 0 && cfg.minConfidence <= 1)) { console.error('feedback-judge: JUDGE_MIN_CONFIDENCE must be between 0 and 1'); process.exit(1); }
+for (const k of ['minConfidence', 'confirmConfidence']) if (!(cfg[k] >= 0 && cfg[k] <= 1)) { console.error('feedback-judge: JUDGE_MIN_CONFIDENCE and JUDGE_CONFIRM_CONFIDENCE must be between 0 and 1'); process.exit(1); }
 if (!JUDGE_APIS.includes(cfg.api)) { console.error('feedback-judge: JUDGE_API must be ' + JUDGE_APIS.join(' or ')); process.exit(1); }
 if (!/^[\w.-]+\/[\w.-]+$/.test(cfg.registryRepo)) { console.error('feedback-judge: REGISTRY_REPO must be owner/name'); process.exit(1); }
 const reportsDir = path.join(cfg.dataDir, 'reports');
@@ -133,7 +134,7 @@ async function process1(id) {
       write(dir, 'verdict.2.json', { ...second.verdict, ...second.meta });
       meta = { ...meta, seconds: meta.seconds + second.meta.seconds, confirmedBy: second.verdict.verdict };
     }
-    verdict = settle(verdict, second && checkIssue(second.verdict), cfg.minConfidence);
+    verdict = settle(verdict, second && checkIssue(second.verdict), cfg.minConfidence, cfg.confirmConfidence);
     const judgedAt = new Date().toISOString();
     write(dir, 'verdict.json', { ...verdict, ...meta, app: app.id, repo: app.repo, upstream: upstream ? upstream.repo : null,
                                  repoConfig: rc.error || 'ok', judgedAt, dryRun: DRY });

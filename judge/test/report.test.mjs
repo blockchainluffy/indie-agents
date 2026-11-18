@@ -136,6 +136,9 @@ test('a valid verdict is filed only when confident and confirmed', () => {
   assert.equal(low.issue.title, 'T', 'the write-up is kept');
   assert.match(settle(valid(0.9), { verdict: 'invalid', summary: 'works as designed' }, 0.7).reason, /second judgement said invalid: works as designed/);
   assert.match(settle(valid(0.9), valid(0.6), 0.7).reason, /second judgement was valid at confidence 0\.6/);
+  assert.equal(settle(valid(0.75), valid(0.6), 0.7, 0.5).verdict, 'valid', 'agreement at the lower bar is enough');
+  assert.match(settle(valid(0.75), valid(0.4), 0.7, 0.5).reason, /0\.4, below 0\.5/);
+  assert.equal(settle(valid(0.6), valid(0.9), 0.7, 0.5).verdict, 'unclear', 'the first run still needs 0.7');
   assert.match(settle(valid(0.9), { verdict: 'error', reason: 'timed out' }, 0.7).reason, /said error: timed out/);
   const inv = { verdict: 'invalid', confidence: 0.2 };
   assert.equal(settle(inv, null, 0.7), inv, 'other verdicts pass through');

@@ -1,6 +1,6 @@
 Implement the GitHub issue in `.implement/task.md` in this repository, and
 prove it with a test.
-
+{{NOTES}}
 1. Read `.implement/task.md`, then the parts of {{DOCS}} that concern the
    issue: they describe the architecture.
 2. **Reproduce first.** Write the test described under "## Reproduction test"

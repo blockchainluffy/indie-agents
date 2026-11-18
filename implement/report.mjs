@@ -36,12 +36,19 @@ if (outcome.status === 'proven') {
   ].join('\n'));
 } else {
   const last = outcome.attempts[outcome.attempts.length - 1] || {};
+  const pc = outcome.precheck || {};
   const lines = [
+    outcome.status === 'declined' ? 'The implementation agent checked this issue before implementing it and stopped. Nothing was changed.' :
     outcome.status === 'nochange' ? 'The implementation agent made no change.' :
     outcome.status === 'error' ? 'The implementation agent did not finish.' :
     `The implementation agent could not prove a fix after ${outcome.attempts.length} attempt(s), so nothing was committed.`,
     '', outcome.reason ? `**Why:** ${quiet(outcome.reason)}` : '',
   ];
+  if (outcome.status === 'declined') {
+    lines.push('', `${tick(pc.stillPresent)} the problem is still in the current code`, `${tick(pc.actionable)} the issue says clearly what to change and how to check it`,
+               `${tick(pc.safe)} it is a safe, in-scope change for one pull request`, ...(pc.reasons || []).map(r => '- ' + quiet(r)),
+               '', 'Edit the issue and add the label again to retry.');
+  }
   if (last.proof && last.proof.steps && last.proof.steps.length) lines.push('', proofTable(last.proof));
   if (last.check && last.check.criteria) lines.push('', ...last.check.criteria.map(x => `${tick(x.met)} **${x.id}**: ${quiet(x.why)}`), ...(last.check.reasons || []).map(r => '- ' + quiet(r)));
   if (outcome.summary) lines.push('', '<details><summary>What the agent said</summary>', '', quiet(outcome.summary), '', '</details>');

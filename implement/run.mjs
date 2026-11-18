@@ -1,12 +1,15 @@
 /* Workflow step: implement the issue and prove it, in the app's checkout.
 
-   Attempt: Claude Code (Opus) writes the reproduction test and the fix, with
+   First a check before implementing (Claude Code, Sonnet, read-only): is the
+   problem still in the current code, is the issue actionable, is it safe and
+   in scope? Any no ends the run there (status declined), before anything is
+   written. Then each attempt: Claude Code (Opus) writes the reproduction test and the fix, with
    file tools and only the repo's own check/test commands. Then the workflow
    proves it (core.mjs prove: red without the fix, green with it, checks and
    suite), and Claude Code (Sonnet) checks it independently against every
    acceptance criterion. A failed proof or check gets ONE more attempt, told
    what failed. The result is .implement/outcome.json:
-     status: proven | unproven | nochange | error
+     status: proven | unproven | declined | nochange | error
    and nothing is committed here (the workflow commits only "proven").
 
    Usage: node run.mjs   (cwd = the app's checkout, .implement/task.md written
@@ -16,7 +19,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseRepoConfig, allowedBash } from '../lib/repo-config.mjs';
-import { prove, parseCheck, criteriaIds, changes } from './core.mjs';
+import { prove, parseCheck, parsePrecheck, criteriaIds, changes } from './core.mjs';
 
 const HERE = import.meta.dirname;
 const OUT = '.implement';
@@ -45,9 +48,18 @@ const allowed = ['Read', 'Edit', 'Write', 'Grep', 'Glob', ...allowedBash(config)
 const outcome = { status: 'unproven', attempts: [] };
 let failure = '';
 
-for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+const docs = config.docs.map(d => '`' + d + '`').join(', ');
+console.log('checking the issue before implementing');
+const pre = claude({ prompt: fill('precheck-prompt.md', { DOCS: docs }), model: 'sonnet',
+                     tools: ['Read', 'Grep', 'Glob'], allowed: ['Read', 'Grep', 'Glob'], maxTurns: 40 });
+outcome.precheck = pre.is_error ? { proceed: false, reasons: ['the check did not finish: ' + String(pre.result || pre.subtype).slice(0, 500)] } : parsePrecheck(pre.result);
+if (pre.is_error) Object.assign(outcome, { status: 'error', reason: 'the check before implementing did not finish' });
+else if (!outcome.precheck.proceed) Object.assign(outcome, { status: 'declined', reason: 'the check before implementing found it should not be implemented as it stands' });
+
+for (let attempt = 1; attempt <= MAX_ATTEMPTS && !['declined', 'error'].includes(outcome.status); attempt++) {
   const prompt = fill('prompt.md', {
-    DOCS: config.docs.map(d => '`' + d + '`').join(', '),
+    DOCS: docs,
+    NOTES: outcome.precheck.notes ? `\nBefore you started, a reviewer checked the issue and noted:\n\n${outcome.precheck.notes}\n` : '',
     TEST_DIR: config.tests.dir, TEST_ONE: config.tests.one, TESTS_RUN: config.tests.run,
     EXAMPLE: config.tests.example ? ` (for example \`${config.tests.example}\`)` : '',
     CHECKS: config.checks.length ? config.checks.map(c => '`' + c + '`').join(', ') : 'none',

@@ -100,6 +100,20 @@ export function parseCheck(text) {
   return { verified, testReproducesProblem: v.testReproducesProblem === true, criteria, reasons };
 }
 
+/* The check before implementing: the LAST ```json block. It proceeds only on
+   an explicit yes to all three questions; no answer is a no. */
+export function parsePrecheck(text) {
+  const blocks = [...String(text || '').matchAll(/```json\s*\n([\s\S]*?)```/g)];
+  if (!blocks.length) return { proceed: false, reasons: ['the check before implementing gave no json verdict'] };
+  let v; try { v = JSON.parse(blocks[blocks.length - 1][1]); } catch { return { proceed: false, reasons: ['the check before implementing does not parse'] }; }
+  const flags = { stillPresent: v.stillPresent === true, actionable: v.actionable === true, safe: v.safe === true };
+  return {
+    proceed: v.proceed === true && flags.stillPresent && flags.actionable && flags.safe, ...flags,
+    reasons: Array.isArray(v.reasons) ? v.reasons.filter(r => typeof r === 'string').map(r => r.slice(0, 500)).slice(0, 12) : [],
+    notes: typeof v.notes === 'string' ? v.notes.slice(0, 2000) : '',
+  };
+}
+
 /* the "## Acceptance criteria" ids of an issue body, for the check to answer */
 export function criteriaIds(body) {
   const m = /^##\s+Acceptance criteria\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/mi.exec(String(body || ''));

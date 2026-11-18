@@ -138,16 +138,19 @@ export function checkIssue(v) {
 /* Whether a valid verdict may be filed. One run of the same model can call a
    borderline report valid and the next run invalid (it happened: 0.55 valid,
    then 0.70 invalid, on the same code and screenshot), so a filing needs the
-   confidence AND, when a second run was made, its agreement. Anything short
-   of that becomes unclear, keeping the first run's write-up and saying why. */
-export function settle(first, second, minConfidence) {
+   first run's confidence AND, when a second run was made, its agreement at
+   confirmConfidence or more. Agreement is the signal; the second run's own
+   certainty is held to a lower bar (a real bug was held back at 0.75 + 0.60),
+   because a person reviews every issue before it is implemented. Anything
+   short of that becomes unclear, keeping the first run's write-up. */
+export function settle(first, second, minConfidence, confirmConfidence = minConfidence) {
   const conf = v => (typeof v.confidence === 'number' ? v.confidence : 0);
   if (first.verdict !== 'valid') return first;
   const unclear = why => ({ ...first, verdict: 'unclear', reason: why, unconfirmed: 'valid' });
   if (conf(first) < minConfidence) return unclear(`valid at confidence ${conf(first)}, below ${minConfidence}`);
   if (!second) return first;
   if (second.verdict !== 'valid') return unclear(`a second judgement said ${second.verdict}` + (second.summary ? ': ' + second.summary : (second.reason ? ': ' + second.reason : '')));
-  if (conf(second) < minConfidence) return unclear(`the second judgement was valid at confidence ${conf(second)}, below ${minConfidence}`);
+  if (conf(second) < confirmConfidence) return unclear(`the second judgement was valid at confidence ${conf(second)}, below ${confirmConfidence}`);
   return first;
 }
 

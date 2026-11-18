@@ -44,7 +44,8 @@ Two agents that any Indie Box app can use:
   find and ls, a read-only root, no capabilities, no token, and the sender's
   identity never in the prompt.
 - **Filing:** a valid verdict needs confidence ≥ 0.7 and a second
-  independent run that agrees. The issue must be in the format, or the
+  independent run that agrees (at ≥ 0.5). A person reviews the issue before
+  labelling it. The issue must be in the format, or the
   report is kept as unclear.
 - **Deploying:** see `deploy/README.md` (Docker Compose, Caddy, a subdomain).
 - **Running locally:** `npm install`, a `judge/.env` (see
@@ -74,6 +75,10 @@ repo's Actions, with its secrets and its minutes.
 
 What a run does (`implement/run.mjs`):
 
+0. **Check first** (Claude Code, Sonnet, read-only): is the problem still in
+   the current code, is the issue actionable, is it a safe change for one
+   pull request? Any no: a comment on the issue saying why, and nothing is
+   written.
 1. **Implement** (Claude Code, Opus): write the test from the issue's
    "Reproduction test" section, see it fail, fix, run the checks. The agent
    has file tools and only the commands in `.indie-agents.yml`. It has no git

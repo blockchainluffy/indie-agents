@@ -81,3 +81,15 @@ test('the independent check counts only a full yes', () => {
   assert.deepEqual(criteriaIds('## Acceptance criteria\n- AC1 a\n- AC2 b, see AC1\n## Scope\nAC9'), ['AC1', 'AC2']);
   assert.ok(isTestFile('test/issue-1.test.mjs', 'test/') && isTestFile('tests/test_api.py', 'tests/') && !isTestFile('test/helpers/server.mjs', 'test/'));
 });
+
+test('the check before implementing proceeds only on an explicit yes to everything', async () => {
+  const { parsePrecheck } = await import('../core.mjs');
+  const j = o => 'text\n```json\n' + JSON.stringify(o) + '\n```\n';
+  const yes = { proceed: true, stillPresent: true, actionable: true, safe: true, reasons: ['r'], notes: 'n' };
+  assert.equal(parsePrecheck(j(yes)).proceed, true);
+  assert.equal(parsePrecheck(j(yes)).notes, 'n');
+  assert.equal(parsePrecheck(j({ ...yes, stillPresent: false })).proceed, false, 'already fixed');
+  assert.equal(parsePrecheck(j({ ...yes, safe: 'yes' })).proceed, false, 'only a real true counts');
+  assert.equal(parsePrecheck(j({ ...yes, proceed: false })).proceed, false);
+  assert.equal(parsePrecheck('no json').proceed, false);
+});
