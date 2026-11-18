@@ -1,0 +1,198 @@
+/* The pure parts of the judge, kept apart so they can be tested without
+   docker, git or a model: what a report must look like (the payload an app
+   posts, version 1, contract/feedback-v1.md), how a verdict is read out of
+   the model's answer, what a valid issue must contain
+   (contract/issue-format.md), and how it becomes a GitHub issue. */
+import { APP_ID } from './registry.js';
+
+export const TEXT_MAX = 5000;
+export const IMAGES_MAX = 3;
+export const IMAGE_BYTES = 2 * 1024 * 1024;
+export const CONTEXT_KEYS = ['view', 'agentName', 'appName', 'appTemplate', 'workspace', 'lang', 'theme', 'userAgent', 'viewport', 'path'];
+export const VERDICTS = ['valid', 'invalid', 'unclear', 'duplicate', 'fixed_on_main'];
+
+const str = (v, max) => typeof v === 'string' && v.length <= max;
+
+/* The same rules the box applies, checked again: the webhook is reachable by
+   anyone who has the secret, and the id becomes a folder name. Returns the
+   cleaned report or { error }. */
+export function validateReport(b) {
+  if (!b || typeof b !== 'object') return { error: 'not an object' };
+  if (b.version !== 1) return { error: 'unsupported version' };
+  if (typeof b.app !== 'string' || !APP_ID.test(b.app)) return { error: 'bad app (the Indie Box registry id)' };
+  if (typeof b.id !== 'string' || !/^fb_[0-9a-f]{16}$/.test(b.id)) return { error: 'bad id' };
+  if (!str(b.sentAt, 40) || Number.isNaN(Date.parse(b.sentAt))) return { error: 'bad sentAt' };
+  if (!str(b.deployment, 200)) return { error: 'bad deployment' };
+  if (!str(b.commit, 80) || !/^[\w.\-]+$/.test(b.commit)) return { error: 'bad commit' };
+  const s = b.sender || {};
+  if (!str(s.email, 254) || !str(s.role, 20)) return { error: 'bad sender' };
+  const r = b.report || {};
+  if (!str(r.what, TEXT_MAX) || !r.what.trim()) return { error: 'bad report.what' };
+  if (r.expected != null && !str(r.expected, TEXT_MAX)) return { error: 'bad report.expected' };
+  const images = Array.isArray(b.images) ? b.images : [];
+  if (images.length > IMAGES_MAX) return { error: 'too many images' };
+  const decoded = [];
+  for (const img of images) {
+    const m = typeof img === 'string' && /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(img);
+    if (!m) return { error: 'bad image' };
+    const bytes = Buffer.from(m[2], 'base64');
+    if (bytes.length > IMAGE_BYTES) return { error: 'image too large' };
+    decoded.push({ ext: m[1] === 'jpeg' ? 'jpg' : m[1], bytes });
+  }
+  const c = b.context && typeof b.context === 'object' ? b.context : {};
+  const context = {};
+  for (const k of CONTEXT_KEYS) context[k] = typeof c[k] === 'string' ? c[k].slice(0, 300) : null;
+  return {
+    report: {
+      version: 1, app: b.app, id: b.id, sentAt: b.sentAt, deployment: b.deployment, commit: b.commit,
+      sender: { email: s.email, role: s.role },
+      report: { what: r.what, expected: r.expected || '' },
+      imageCount: decoded.length,
+      context,
+    },
+    images: decoded,
+  };
+}
+
+/* pi's JSON mode prints one event per line. The answer is the text of the
+   LAST turn_end (earlier ones are the turns that called tools), and its
+   stopReason says whether the model finished or was cut off. */
+export function lastTurn(jsonl) {
+  let last = null;
+  for (const line of String(jsonl).split('\n')) {
+    if (!line.startsWith('{')) continue;
+    let ev; try { ev = JSON.parse(line); } catch { continue; }
+    if (ev.type === 'turn_end' && ev.message) last = ev.message;
+  }
+  if (!last) return null;
+  const text = (last.content || []).filter(c => c && c.type === 'text').map(c => c.text || '').join('');
+  return { text, stopReason: last.stopReason || null, error: last.errorMessage || null };
+}
+
+/* The verdict is the LAST ```json block of the answer. Anything the model
+   wrote around it is ignored; anything missing or of the wrong kind makes
+   the whole verdict an error rather than a guess. */
+export function parseVerdict(text) {
+  const blocks = [...String(text || '').matchAll(/```json\s*\n([\s\S]*?)```/g)];
+  if (!blocks.length) return { error: 'no ```json block in the answer' };
+  let v; try { v = JSON.parse(blocks[blocks.length - 1][1]); } catch (e) { return { error: 'the json block does not parse: ' + e.message }; }
+  if (!v || typeof v !== 'object') return { error: 'the verdict is not an object' };
+  if (!VERDICTS.includes(v.verdict)) return { error: 'unknown verdict "' + String(v.verdict).slice(0, 40) + '"' };
+  const confidence = Number(v.confidence);
+  const out = {
+    verdict: v.verdict,
+    confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : null,
+    summary: typeof v.summary === 'string' ? v.summary.slice(0, 2000) : '',
+    reasons: Array.isArray(v.reasons) ? v.reasons.filter(x => typeof x === 'string').map(x => x.slice(0, 1000)).slice(0, 20) : [],
+    evidence: Array.isArray(v.evidence) ? v.evidence.filter(e => e && typeof e.file === 'string').slice(0, 20).map(e => ({
+      file: e.file.slice(0, 300), line: Number.isInteger(e.line) ? e.line : null, note: typeof e.note === 'string' ? e.note.slice(0, 500) : '',
+    })) : [],
+  };
+  if (v.verdict === 'duplicate') {
+    const n = Number(v.duplicateOf);
+    if (!Number.isInteger(n) || n <= 0) return { error: 'a duplicate needs duplicateOf (an issue number)' };
+    out.duplicateOf = n;
+  }
+  if (v.verdict === 'valid') {
+    const i = v.issue || {};
+    if (typeof i.title !== 'string' || !i.title.trim()) return { error: 'a valid verdict needs issue.title' };
+    if (typeof i.body !== 'string' || !i.body.trim()) return { error: 'a valid verdict needs issue.body' };
+    out.issue = { title: i.title.trim().slice(0, 200), body: i.body.slice(0, 20000) };
+    /* which repo the cause lives in, when the app is built on another one */
+    out.fileIn = v.fileIn === 'upstream' ? 'upstream' : 'app';
+  }
+  return { verdict: out };
+}
+
+/* What a valid issue must contain (contract/issue-format.md): the
+   implementation workflow turns "## Reproduction test" into a failing test and
+   checks the fix against each ACn, so an issue without them cannot be
+   implemented and proven. Returns null when it is fine, else what is wrong. */
+export const ISSUE_SECTIONS = ['Problem', 'Steps to reproduce', 'Expected / Actual', 'Cause', 'Acceptance criteria', 'Reproduction test', 'Scope'];
+export const MAX_CRITERIA = 5;
+export function issueProblems(body) {
+  const text = String(body || '');
+  const heads = [...text.matchAll(/^##\s+(.+?)\s*$/gm)].map(m => m[1].toLowerCase());
+  const missing = ISSUE_SECTIONS.filter(s => !heads.includes(s.toLowerCase()));
+  if (missing.length) return 'the issue lacks ' + missing.map(s => '"## ' + s + '"').join(', ');
+  const section = name => {
+    const m = new RegExp('^##\\s+' + name.replace(/[/]/g, '\\/') + '\\s*$([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))', 'mi').exec(text);
+    return m ? m[1] : '';
+  };
+  const criteria = [...section('Acceptance criteria').matchAll(/\bAC(\d+)\b/g)].map(m => m[1]);
+  const distinct = new Set(criteria);
+  if (!distinct.size) return 'the acceptance criteria are not numbered AC1, AC2, ...';
+  if (distinct.size > MAX_CRITERIA) return `more than ${MAX_CRITERIA} acceptance criteria`;
+  if (section('Reproduction test').trim().length < 40) return 'the reproduction test section is empty or too short to follow';
+  if (/^```/m.test(section('Cause')) || /^```(?!text|console)/m.test(section('Scope'))) return 'the issue contains code in Cause or Scope (no fix code in an issue)';
+  return null;
+}
+/* A valid verdict whose issue fails issueProblems is kept as unclear, with
+   the reason, the same way an unconfirmed one is (settle below). */
+export function checkIssue(v) {
+  if (v.verdict !== 'valid') return v;
+  const problem = issueProblems(v.issue && v.issue.body);
+  return problem ? { ...v, verdict: 'unclear', reason: 'the issue was not in the required format: ' + problem, unconfirmed: 'valid' } : v;
+}
+
+/* Whether a valid verdict may be filed. One run of the same model can call a
+   borderline report valid and the next run invalid (it happened: 0.55 valid,
+   then 0.70 invalid, on the same code and screenshot), so a filing needs the
+   confidence AND, when a second run was made, its agreement. Anything short
+   of that becomes unclear, keeping the first run's write-up and saying why. */
+export function settle(first, second, minConfidence) {
+  const conf = v => (typeof v.confidence === 'number' ? v.confidence : 0);
+  if (first.verdict !== 'valid') return first;
+  const unclear = why => ({ ...first, verdict: 'unclear', reason: why, unconfirmed: 'valid' });
+  if (conf(first) < minConfidence) return unclear(`valid at confidence ${conf(first)}, below ${minConfidence}`);
+  if (!second) return first;
+  if (second.verdict !== 'valid') return unclear(`a second judgement said ${second.verdict}` + (second.summary ? ': ' + second.summary : (second.reason ? ': ' + second.reason : '')));
+  if (conf(second) < minConfidence) return unclear(`the second judgement was valid at confidence ${conf(second)}, below ${minConfidence}`);
+  return first;
+}
+
+/* "/repo/server.js", "/main/x" or "/upstream/x" -> which tree and the path in it. */
+export function evidencePath(file) {
+  const m = /^\/?(repo|main|upstream)\/(.+)$/.exec(file);
+  return m ? { tree: m[1], path: m[2] } : { tree: 'repo', path: file.replace(/^\/+/, '') };
+}
+
+/* Text the model wrote goes onto GitHub, so a report that talked it into
+   "@everyone" or "@some-maintainer" must not ping anyone. */
+export const quietMentions = s => String(s).replace(/(^|[^\w`])@(?=[\w-])/g, '$1@​');
+
+/* The issue a fixing agent will read: the model's write-up, the evidence as
+   links at the exact commits that were judged, and a footer only the service
+   writes (who reported it is never shown to the model). repos/shas name each
+   tree: repo and main are the app's repo, upstream the one it is built on. */
+export function renderIssue({ verdict, report, repos, shas, judgedAt }) {
+  const link = e => {
+    let { tree, path } = evidencePath(e.file);
+    if (tree === 'upstream' && !repos.upstream) tree = 'repo';
+    const at = e.line ? '#L' + e.line : '';
+    return `- [\`${tree === 'upstream' ? repos.upstream + ': ' : ''}${path}${e.line ? ':' + e.line : ''}\`](https://github.com/${repos[tree]}/blob/${shas[tree]}/${path}${at})` +
+      (tree === 'main' ? ' (main)' : '') + (e.note ? ': ' + quietMentions(e.note) : '');
+  };
+  const lines = [
+    quietMentions(verdict.issue.body.trim()),
+    '',
+    '## Evidence',
+    '',
+    ...(verdict.evidence.length ? verdict.evidence.map(link) : ['_None given._']),
+    '',
+    '---',
+    '',
+    '<details><summary>Feedback report</summary>',
+    '',
+    `- App: \`${report.app}\`` + (verdict.fileIn === 'upstream' && repos.upstream ? `, filed in ${repos.upstream} (the app is built on it)` : ''),
+    `- Report: \`${report.id}\`, sent ${report.sentAt}`,
+    `- Deployment: ${report.deployment}, commit \`${report.commit}\``,
+    `- Reported by: ${report.sender.email} (${report.sender.role})`,
+    `- Judged ${judgedAt} at \`${shas.repo.slice(0, 12)}\`` + (shas.main !== shas.repo ? ` and main \`${shas.main.slice(0, 12)}\`` : '') +
+      (verdict.confidence != null ? `, confidence ${verdict.confidence}` : ''),
+    report.imageCount ? `- ${report.imageCount} screenshot(s) kept on the judge with the report` : '- No screenshots',
+    '',
+    '</details>',
+  ];
+  return lines.join('\n') + '\n';
+}

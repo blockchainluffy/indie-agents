@@ -1,0 +1,24 @@
+# Copy to .github/workflows/implement.yml in an app repo. Labelling an issue
+# `implement-agent` then runs the implementation agent on it. The repo also
+# needs a .indie-agents.yml (contract/indie-agents.yml) and the secret
+# CLAUDE_CODE_OAUTH_TOKEN (and INDIE_AGENTS_TOKEN while indie-agents is
+# private). Only people who can label issues can start it.
+name: Implement issue
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  implement:
+    if: github.event.label.name == 'implement-agent' && !github.event.issue.pull_request
+    uses: blockchainluffy/indie-agents/.github/workflows/implement.yml@v1
+    with:
+      issue: ${{ github.event.issue.number }}
+      agents-ref: v1
+    secrets: inherit

@@ -1,0 +1,16 @@
+# HTTPS for the judge. Caddy gets the certificate for FEEDBACK_DOMAIN itself
+# (ports 80 and 443 must reach this host, and the name must point at it).
+{$FEEDBACK_DOMAIN} {
+	encode gzip
+	# reports carry screenshots (3 x 2 MB, base64) and text
+	request_body {
+		max_size 12MB
+	}
+	@allowed path /feedback /health
+	handle @allowed {
+		reverse_proxy judge:3060
+	}
+	handle {
+		respond 404
+	}
+}

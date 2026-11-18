@@ -1,0 +1,52 @@
+/* Workflow step: turn .implement/outcome.json into what goes to GitHub:
+   title.txt + body.md for a proven fix's pull request, comment.md for the
+   issue otherwise, and the status as a step output. Model text is posted, so
+   @mentions in it are defused. */
+import fs from 'node:fs';
+import path from 'node:path';
+
+const OUT = '.implement';
+const read = f => JSON.parse(fs.readFileSync(path.join(OUT, f), 'utf8'));
+const issue = read('issue.json');
+const outcome = fs.existsSync(path.join(OUT, 'outcome.json')) ? read('outcome.json') : { status: 'error', reason: 'the run produced no outcome', attempts: [] };
+const quiet = t => String(t || '').replace(/(^|[^\w`])@(?=[\w-])/g, '$1@\u200b');
+const run = process.env.RUN_URL ? `[run](${process.env.RUN_URL})` : 'the workflow run';
+const tick = ok => (ok ? '✅' : '❌');
+
+export function proofTable(proof) {
+  return ['| Step | Command | Result |', '|---|---|---|',
+    ...proof.steps.map(s => `| ${s.step} | \`${s.cmd.replace(/\|/g, '\\|')}\` | ${tick(s.pass)} exit ${s.code} |`)].join('\n');
+}
+
+if (outcome.status === 'proven') {
+  const kind = issue.labels.some(l => /^(enhancement|feature)$/i.test(l.name)) ? 'feat' : 'fix';
+  fs.writeFileSync(path.join(OUT, 'title.txt'), `${kind}: ${issue.title} (#${issue.number})`);
+  const c = outcome.check;
+  fs.writeFileSync(path.join(OUT, 'body.md'), [
+    quiet(outcome.summary).trim(), '',
+    '## Proof', '',
+    `Regression test: ${outcome.proof.testFiles.map(f => '`' + f + '`').join(', ')}. It fails on the code without this change and passes with it; the repository's checks and whole suite pass.`, '',
+    proofTable(outcome.proof), '',
+    '### Independent check', '',
+    `${tick(c.testReproducesProblem)} the test exercises the problem as reported`,
+    ...c.criteria.map(x => `${tick(x.met)} **${x.id}**: ${quiet(x.why)}`),
+    ...(c.reasons.length ? ['', ...c.reasons.map(r => '- ' + quiet(r))] : []), '',
+    `Closes #${issue.number}`, '',
+    '---', `Opened by the implementation agent (${run}, ${outcome.attempts.length} attempt(s)). Review before merging.`, '',
+  ].join('\n'));
+} else {
+  const last = outcome.attempts[outcome.attempts.length - 1] || {};
+  const lines = [
+    outcome.status === 'nochange' ? 'The implementation agent made no change.' :
+    outcome.status === 'error' ? 'The implementation agent did not finish.' :
+    `The implementation agent could not prove a fix after ${outcome.attempts.length} attempt(s), so nothing was committed.`,
+    '', outcome.reason ? `**Why:** ${quiet(outcome.reason)}` : '',
+  ];
+  if (last.proof && last.proof.steps && last.proof.steps.length) lines.push('', proofTable(last.proof));
+  if (last.check && last.check.criteria) lines.push('', ...last.check.criteria.map(x => `${tick(x.met)} **${x.id}**: ${quiet(x.why)}`), ...(last.check.reasons || []).map(r => '- ' + quiet(r)));
+  if (outcome.summary) lines.push('', '<details><summary>What the agent said</summary>', '', quiet(outcome.summary), '', '</details>');
+  lines.push('', `See the ${run}.`);
+  fs.writeFileSync(path.join(OUT, 'comment.md'), lines.join('\n') + '\n');
+}
+if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `status=${outcome.status}\n`);
+console.log('status=' + outcome.status);

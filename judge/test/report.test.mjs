@@ -1,0 +1,170 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { validateReport, lastTurn, parseVerdict, renderIssue, quietMentions, evidencePath, settle, issueProblems, checkIssue } from '../report.js';
+import { buildPrompt } from '../prompt.js';
+import { baseUrlOf } from '../judge.js';
+
+const PNG = 'data:image/png;base64,' + Buffer.from('fake png').toString('base64');
+const good = () => ({
+  version: 1, app: 'indie-chat', id: 'fb_0123456789abcdef', sentAt: '2026-11-17T14:00:00.000Z',
+  deployment: 'indie.chat', commit: 'c791a21',
+  sender: { email: 'koch@brainbot.com', role: 'member' },
+  report: { what: 'The files panel does not refresh', expected: 'The new file shows' },
+  images: [PNG],
+  context: { view: 'agent', agentName: 'Writer', lang: 'en', extra: 'dropped' },
+});
+
+test('a good report is accepted, images decoded, unknown context dropped', () => {
+  const { report, images, error } = validateReport(good());
+  assert.equal(error, undefined);
+  assert.equal(report.imageCount, 1);
+  assert.deepEqual(images[0], { ext: 'png', bytes: Buffer.from('fake png') });
+  assert.equal(report.context.agentName, 'Writer');
+  assert.equal('extra' in report.context, false);
+  assert.equal('images' in report, false);
+});
+
+test('reports that would be unsafe or useless are refused', () => {
+  const bad = (patch, why) => {
+    const r = { ...good(), ...patch };
+    assert.ok(validateReport(r).error, why);
+  };
+  bad({ id: '../../etc' }, 'id is a folder name');
+  bad({ version: 2 }, 'unknown version');
+  bad({ app: undefined }, 'no app');
+  bad({ app: '../indie-chat' }, 'app is a registry id');
+  bad({ commit: 'main; rm -rf /' }, 'commit is passed to git');
+  bad({ report: { what: '   ' } }, 'empty report');
+  bad({ report: { what: 'x'.repeat(5001) } }, 'too long');
+  bad({ images: [PNG, PNG, PNG, PNG] }, 'too many images');
+  bad({ images: ['data:image/svg+xml;base64,PHN2Zz4='] }, 'svg is not an image we take');
+  bad({ sender: { role: 'member' } }, 'no email');
+  assert.equal(validateReport(null).error, 'not an object');
+});
+
+test('the answer is the last turn_end, with its stop reason', () => {
+  const jsonl = [
+    '{"type":"turn_end","message":{"content":[{"type":"text","text":"looking"}],"stopReason":"toolUse"}}',
+    'not json',
+    '{"type":"message_update"}',
+    '{"type":"turn_end","message":{"content":[{"type":"thinking","thinking":"hmm"},{"type":"text","text":"done "},{"type":"text","text":"now"}],"stopReason":"stop"}}',
+  ].join('\n');
+  assert.deepEqual(lastTurn(jsonl), { text: 'done now', stopReason: 'stop', error: null });
+  assert.equal(lastTurn('{"type":"agent_start"}'), null);
+});
+
+const fence = o => 'Some reasoning.\n\n```json\n' + JSON.stringify(o) + '\n```\n';
+test('a verdict is read from the LAST json block and checked', () => {
+  const v = parseVerdict('```json\n{"verdict":"invalid"}\n```\n' + fence({
+    verdict: 'valid', confidence: 1.7, summary: 's', reasons: ['r', 3],
+    evidence: [{ file: '/repo/server.js', line: 10, note: 'n' }, { line: 3 }],
+    issue: { title: '  Files panel stale  ', body: '## Problem\nx' },
+  }));
+  assert.equal(v.error, undefined);
+  assert.equal(v.verdict.verdict, 'valid');
+  assert.equal(v.verdict.confidence, 1);
+  assert.deepEqual(v.verdict.reasons, ['r']);
+  assert.equal(v.verdict.evidence.length, 1);
+  assert.equal(v.verdict.issue.title, 'Files panel stale');
+});
+
+test('verdicts missing what they need are errors, not guesses', () => {
+  assert.match(parseVerdict('no block here').error, /no ```json block/);
+  assert.match(parseVerdict('```json\n{nope\n```').error, /does not parse/);
+  assert.match(parseVerdict(fence({ verdict: 'maybe' })).error, /unknown verdict/);
+  assert.match(parseVerdict(fence({ verdict: 'valid' })).error, /issue.title/);
+  assert.match(parseVerdict(fence({ verdict: 'duplicate' })).error, /duplicateOf/);
+  assert.equal(parseVerdict(fence({ verdict: 'duplicate', duplicateOf: 12 })).verdict.duplicateOf, 12);
+  assert.equal(parseVerdict(fence({ verdict: 'unclear', reasons: ['which agent?'] })).verdict.verdict, 'unclear');
+});
+
+test('the issue links evidence at the judged commits and names the sender only in the footer', () => {
+  const { verdict } = parseVerdict(fence({
+    verdict: 'valid', confidence: 0.8, summary: 's',
+    evidence: [{ file: '/repo/project/indie-app.jsx', line: 42, note: 'ask @maintainer' }, { file: '/main/server.js', note: 'still there' }],
+    issue: { title: 'T', body: '## Problem\nping @everyone' },
+  }));
+  const { report } = validateReport(good());
+  const body = renderIssue({ verdict, report, repos: { repo: 'brainbot-com/indie-chat', main: 'brainbot-com/indie-chat' }, shas: { repo: 'a'.repeat(40), main: 'b'.repeat(40) }, judgedAt: '2026-11-17T15:00:00Z' });
+  assert.match(body, /\(https:\/\/github\.com\/brainbot-com\/indie-chat\/blob\/a{40}\/project\/indie-app\.jsx#L42\)/);
+  assert.match(body, /blob\/b{40}\/server\.js\) \(main\)/);
+  assert.match(body, /Reported by: koch@brainbot\.com \(member\)/);
+  assert.match(body, /App: `indie-chat`/);
+  assert.doesNotMatch(body, /ping @everyone/);
+  assert.doesNotMatch(body, /ask @maintainer/);
+  assert.match(body, /1 screenshot\(s\) kept on the judge/);
+});
+
+test('mentions are defused, emails and code are left alone', () => {
+  assert.equal(quietMentions('hi @bob'), 'hi @​bob');
+  assert.equal(quietMentions('@bob first'), '@​bob first');
+  assert.equal(quietMentions('mail a@b.com'), 'mail a@b.com');
+  assert.equal(quietMentions('`@scope/pkg`'), '`@scope/pkg`');
+});
+
+test('evidence paths name their tree', () => {
+  assert.deepEqual(evidencePath('/repo/a/b.js'), { tree: 'repo', path: 'a/b.js' });
+  assert.deepEqual(evidencePath('main/x.js'), { tree: 'main', path: 'x.js' });
+  assert.deepEqual(evidencePath('server.js'), { tree: 'repo', path: 'server.js' });
+});
+
+test('the prompt never carries the sender', () => {
+  const { report } = validateReport(good());
+  const app = { id: 'indie-chat', repo: 'brainbot-com/indie-chat' };
+  const p = buildPrompt({ report, app, commitKnown: true, knownIssues: [{ number: 7, title: 'Old', excerpt: 'a\n b' }], imageNames: ['1.png'] });
+  assert.doesNotMatch(p, /koch@brainbot\.com/);
+  assert.doesNotMatch(p, /member/);
+  assert.match(p, /#7: Old\n  a b/);
+  assert.match(p, /\/in\/1\.png/);
+  assert.match(p, /c791a21 \(checked out at \/repo\)/);
+  assert.match(buildPrompt({ report: { ...report, commit: 'dev' }, app, commitKnown: false, knownIssues: [] }), /unknown \("dev"\)/);
+});
+
+test('the model URL may be given as base or full endpoint', () => {
+  assert.equal(baseUrlOf('https://x.ai/v1/chat/completions'), 'https://x.ai/v1');
+  assert.equal(baseUrlOf('https://x.ai/v1/'), 'https://x.ai/v1');
+});
+
+test('a valid verdict is filed only when confident and confirmed', () => {
+  const valid = c => ({ verdict: 'valid', confidence: c, summary: 's', issue: { title: 'T', body: 'b' } });
+  assert.equal(settle(valid(0.9), valid(0.8), 0.7).verdict, 'valid');
+  assert.equal(settle(valid(0.9), null, 0.7).verdict, 'valid', 'no second run asked for');
+  const low = settle(valid(0.55), null, 0.7);
+  assert.equal(low.verdict, 'unclear');
+  assert.match(low.reason, /0\.55, below 0\.7/);
+  assert.equal(low.unconfirmed, 'valid');
+  assert.equal(low.issue.title, 'T', 'the write-up is kept');
+  assert.match(settle(valid(0.9), { verdict: 'invalid', summary: 'works as designed' }, 0.7).reason, /second judgement said invalid: works as designed/);
+  assert.match(settle(valid(0.9), valid(0.6), 0.7).reason, /second judgement was valid at confidence 0\.6/);
+  assert.match(settle(valid(0.9), { verdict: 'error', reason: 'timed out' }, 0.7).reason, /said error: timed out/);
+  const inv = { verdict: 'invalid', confidence: 0.2 };
+  assert.equal(settle(inv, null, 0.7), inv, 'other verdicts pass through');
+});
+
+const ISSUE = ['## Problem', 'p', '## Steps to reproduce', '1. x', '## Expected / Actual', 'e', '## Cause', 'server.js:10',
+  '## Acceptance criteria', '- AC1: the key is sent', '- AC2: no key, no header',
+  '## Reproduction test', 'In test/: boot the server with a stand-in model that answers 401 without a Bearer header; POST /api/chat; assert 200.',
+  '## Scope', 'server.js'].join('\n');
+test('a valid issue must have every section, numbered criteria and a reproduction test', () => {
+  assert.equal(issueProblems(ISSUE), null);
+  assert.match(issueProblems(ISSUE.replace('## Scope', '## Notes')), /lacks "## Scope"/);
+  assert.match(issueProblems(ISSUE.replace(/AC\d/g, 'x')), /not numbered/);
+  assert.match(issueProblems(ISSUE.replace('- AC2', '- AC2\n- AC3\n- AC4\n- AC5\n- AC6')), /more than 5/);
+  assert.match(issueProblems(ISSUE.replace(/In test\/.*\n/, 'x\n')), /reproduction test section/);
+  assert.match(issueProblems(ISSUE.replace('server.js:10', '```js\nfix()\n```')), /code in Cause/);
+  const valid = { verdict: 'valid', confidence: 0.9, issue: { title: 'T', body: ISSUE.replace('## Scope', '## X') } };
+  const out = checkIssue(valid);
+  assert.equal(out.verdict, 'unclear');
+  assert.equal(out.unconfirmed, 'valid');
+  assert.equal(checkIssue({ ...valid, issue: { title: 'T', body: ISSUE } }).verdict, 'valid');
+});
+
+test('evidence in the upstream tree links to the upstream repo', () => {
+  const { verdict } = parseVerdict(fence({ verdict: 'valid', fileIn: 'upstream', evidence: [{ file: '/upstream/server.js', line: 3 }], issue: { title: 'T', body: ISSUE } }));
+  assert.equal(verdict.fileIn, 'upstream');
+  const { report } = validateReport({ ...good(), app: 'crefo-chat' });
+  const body = renderIssue({ verdict, report, repos: { repo: 'o/crefo-chat', main: 'o/crefo-chat', upstream: 'o/indie-chat' },
+                              shas: { repo: 'a'.repeat(40), main: 'a'.repeat(40), upstream: 'c'.repeat(40) }, judgedAt: 'now' });
+  assert.match(body, /https:\/\/github\.com\/o\/indie-chat\/blob\/c{40}\/server\.js#L3/);
+  assert.match(body, /filed in o\/indie-chat \(the app is built on it\)/);
+});

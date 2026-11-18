@@ -1,0 +1,6 @@
+node_modules/
+.data/
+.env
+judge/.env
+deploy/.env
+deploy/apps.override.json

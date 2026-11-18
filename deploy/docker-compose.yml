@@ -1,0 +1,40 @@
+# The feedback judge on a droplet, behind Caddy with HTTPS. See README.md here.
+#
+#   docker build -f judge/Dockerfile.runner -t indie-feedback-runner:latest judge
+#   cd deploy && docker compose up -d --build
+#
+# Apps post to https://${FEEDBACK_DOMAIN}/feedback with the shared secret.
+
+services:
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      FEEDBACK_DOMAIN: ${FEEDBACK_DOMAIN:?set FEEDBACK_DOMAIN in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on: [judge]
+
+  judge:
+    build: { context: .., dockerfile: judge/Dockerfile }
+    image: indie-feedback-judge:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      RUNNER_IMAGE: indie-feedback-runner:latest
+      APPS_OVERRIDE: ${APPS_OVERRIDE:-}
+    expose: ["3060"]   # only Caddy reaches it
+    volumes:
+      # SAME path inside and out: the runner containers are started on the
+      # host's daemon, which resolves their mounts as host paths.
+      - ${DATA_DIR:-/srv/indie-agents}:${DATA_DIR:-/srv/indie-agents}
+      # Starts the runner containers. Root-equivalent on this host; the
+      # runners themselves never see it.
+      - /var/run/docker.sock:/var/run/docker.sock
+
+volumes:
+  caddy-data:
+  caddy-config:

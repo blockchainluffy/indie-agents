@@ -1,0 +1,157 @@
+# The implementation agent, as a reusable workflow. An app repo calls it when
+# an issue gets the `implement-agent` label (examples/caller.yml). It reads
+# the app's .indie-agents.yml, sets the app up, has Claude Code (Opus) write a
+# reproduction test and a fix, PROVES the fix itself (the test fails without
+# it and passes with it, the checks and whole suite pass), has Claude Code
+# (Sonnet) check every acceptance criterion independently, retries once, and
+# only then commits and opens a DRAFT pull request. Anything less: a comment
+# on the issue saying why, and nothing pushed.
+#
+# The issue text is untrusted. The model gets file tools and the repo's own
+# test commands only (no git push, no gh, no network tools), no GitHub token
+# in its step, and the subscription token is scrubbed from the commands it
+# runs. Its claims are not trusted either: run.mjs measures.
+name: Implement issue
+
+on:
+  workflow_call:
+    inputs:
+      issue:
+        description: The issue number to implement
+        type: number
+        required: true
+      agents-repo:
+        description: Where this workflow's scripts live
+        type: string
+        default: blockchainluffy/indie-agents
+      agents-ref:
+        description: Which version of them (keep it the same as the @ref in `uses:`)
+        type: string
+        default: v1
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: From `claude setup-token`; the subscription the agents run on
+        required: true
+      INDIE_AGENTS_TOKEN:
+        description: Read access to agents-repo, needed only while it is private
+        required: false
+
+jobs:
+  implement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: implement-${{ github.repository }}-${{ inputs.issue }}
+      cancel-in-progress: true
+    env:
+      ISSUE: ${{ inputs.issue }}
+      BRANCH: implement/issue-${{ inputs.issue }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      SRC: .indie-agents-src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false   # no push token on disk while the model works
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.agents-repo }}
+          ref: ${{ inputs.agents-ref }}
+          token: ${{ secrets.INDIE_AGENTS_TOKEN || github.token }}
+          path: .indie-agents-src
+          persist-credentials: false
+      - name: Keep the workflow's own files out of the change
+        run: printf '.indie-agents-src/\n.implement/\n' >> .git/info/exclude && mkdir -p .implement
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --prefix "$SRC" --omit=dev --no-audit --no-fund
+
+      - name: Read .indie-agents.yml
+        id: config
+        run: node "$SRC/implement/config.mjs" .
+      - name: No usable config
+        if: steps.config.outputs.ok != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WHY: ${{ steps.config.outputs.error }}
+        run: |
+          printf 'The implementation agent needs a valid `.indie-agents.yml` in this repository (%s). See %s for the format.\n' \
+            "$WHY" "https://github.com/${{ inputs.agents-repo }}/blob/${{ inputs.agents-ref }}/contract/indie-agents.yml" > .implement/comment.md
+          gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body-file .implement/comment.md
+          exit 1
+
+      # the app's toolchain, from its config
+      - if: steps.config.outputs.node != '' && steps.config.outputs.node != '22'
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.config.outputs.node }}
+      - if: steps.config.outputs.python != ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ steps.config.outputs.python }}
+      - if: steps.config.outputs.uv == 'true'
+        uses: astral-sh/setup-uv@v6
+      - if: steps.config.outputs.pnpm == 'true'
+        run: corepack enable
+      - name: Set the app up
+        run: node "$SRC/implement/setup.mjs"
+
+      # issue text reaches the scripts only through files, never through ${{ }}
+      - name: Write the task
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue view "$ISSUE" -R "$GITHUB_REPOSITORY" --json number,title,body,labels,url > .implement/issue.json
+          node -e '
+            const i = require("./.implement/issue.json");
+            const labels = i.labels.map(l => l.name).join(", ") || "(none)";
+            require("fs").writeFileSync(".implement/task.md",
+              `# Issue #${i.number}: ${i.title}\n\n${i.url}\nLabels: ${labels}\n\n${i.body || "(no description)"}\n`);
+          '
+
+      - name: Implement, prove, check
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          npm install -g @anthropic-ai/claude-code@2.1.311 --no-audit --no-fund
+          node "$SRC/implement/run.mjs"
+
+      - name: Write the result
+        id: report
+        run: node "$SRC/implement/report.mjs"
+
+      - name: Open the draft pull request
+        if: steps.report.outputs.status == 'proven'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add -A
+          git commit -q -F .implement/title.txt
+          gh auth setup-git
+          git push -f "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$BRANCH"
+          pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number')
+          if [ -n "$pr" ]; then
+            gh pr edit "$pr" -R "$GITHUB_REPOSITORY" --title "$(cat .implement/title.txt)" --body-file .implement/body.md
+          else
+            gh pr create -R "$GITHUB_REPOSITORY" --draft --base "${{ github.event.repository.default_branch }}" --head "$BRANCH" \
+              --title "$(cat .implement/title.txt)" --body-file .implement/body.md
+            pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number')
+          fi
+          gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body "The implementation agent opened a draft pull request with a proven fix: #$pr"
+
+      - name: Say why there is no pull request
+        if: steps.report.outputs.status != 'proven' && steps.report.outputs.status != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body-file .implement/comment.md
+
+      - name: Report a failure on the issue
+        if: failure() && steps.config.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf 'The implementation agent stopped with an error before it could finish. See the [run](%s).\n' "$RUN_URL" > .implement/failed.md
+          gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body-file .implement/failed.md

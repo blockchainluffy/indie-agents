@@ -1,0 +1,31 @@
+# .indie-agents.yml: how an app repo is set up and tested. Put it at the root
+# of the app repo. The judge reads docs and tests (so its reproduction spec
+# matches how the repo tests); the implementation workflow reads all of it.
+# Without it the workflow stops and says so on the issue.
+
+# What the agents read first for the architecture (relative paths).
+docs: [CLAUDE.md]
+
+setup:
+  node: "22"          # a Node version for actions/setup-node (22 is always there)
+  # python: "3.12"    # actions/setup-python
+  # uv: true          # astral-sh/setup-uv
+  # pnpm: true        # corepack enable
+  run:                # commands, in order, in the repo root
+    - npm ci
+
+# Must pass with the fix. The agent may run them too.
+checks:
+  - npm run check
+
+tests:
+  run: node --test 'test/**/*.test.mjs'   # the whole suite (required)
+  one: node --test {file}                 # one test file; {file} is replaced (required)
+  dir: test/                              # where a regression test goes (required)
+  example: test/server.test.mjs           # a test that shows how this repo tests (optional)
+
+# Never changed by the agent; a change there is refused. Always added:
+# .github/, .env*, .indie-agents.yml
+protected:
+  - project/vendor/
+  - "**/package-lock.json"
