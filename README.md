@@ -7,9 +7,9 @@ Two agents that any Indie Box app can use:
    registry, reads that app's code read-only, decides whether the report
    describes a real problem, and files a GitHub issue for the real ones.
    Each issue is written so a fix can be reproduced and proven.
-2. **The implementation agent** (`.github/workflows/implement.yml`, a
-   reusable GitHub Actions workflow). Labelling an issue `implement-agent` in
-   an app repo runs it. It writes a test that reproduces the problem, fixes
+2. **The implementation agent** (`.github/actions/implement`, a GitHub
+   Action an app repo's workflow uses). Labelling an issue `implement-agent`
+   in an app repo runs it, in that repo's Actions. It writes a test that reproduces the problem, fixes
    it, PROVES the fix (the test fails without it and passes with it, the
    checks and the whole suite pass, and an independent check confirms every
    acceptance criterion), and only then opens a draft pull request.
@@ -21,7 +21,7 @@ Two agents that any Indie Box app can use:
                                       ─▶ valid: issue (format below) ──▶ issue
                                                                          │ maintainer adds
                                                                          ▼ `implement-agent`
-                                              implement.yml (the app repo's Actions)
+                                  the app repo's Actions: .github/actions/implement
                                               reproduce ▸ fix ▸ prove ▸ check ▸ draft PR
 ```
 
@@ -58,14 +58,19 @@ In an app repo:
 1. Add `.indie-agents.yml` (see `contract/indie-agents.yml`) and a test that
    shows how the repo tests, for example one that boots the server with a
    stand-in model.
-2. Add `examples/caller.yml` as `.github/workflows/implement.yml`.
-3. Secrets: `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`, the
-   subscription the agent runs on). While this repo is private, also
-   `INDIE_AGENTS_TOKEN`: a fine-grained token with Contents read on
-   indie-agents. The workflow needs it to fetch its scripts.
+2. Add `examples/caller.yml` as `.github/workflows/implement.yml`, with
+   `COMMIT` replaced by the indie-agents commit to run (the full hash).
+3. The secret `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`, the
+   subscription the agent runs on).
 4. Settings → Actions → General: "Read and write permissions" and "Allow
    GitHub Actions to create and approve pull requests". Create the label
    `implement-agent`.
+
+While indie-agents is private, its Settings → Actions → General → Access
+must allow the app repos (repositories owned by the same user, or in the
+same organisation). The runner then fetches the action, and with it all of
+indie-agents at that commit, by itself: no token. The job runs in the app
+repo's Actions, with its secrets and its minutes.
 
 What a run does (`implement/run.mjs`):
 

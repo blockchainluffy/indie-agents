@@ -9,7 +9,8 @@
      status: proven | unproven | nochange | error
    and nothing is committed here (the workflow commits only "proven").
 
-   Usage: node run.mjs   (cwd = the app's checkout, .implement/task.md written;
+   Usage: node run.mjs   (cwd = the app's checkout, .implement/task.md written
+   by .github/actions/implement;
    env CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_BIN (default "claude")) */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';

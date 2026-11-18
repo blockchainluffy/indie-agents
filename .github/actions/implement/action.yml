@@ -1,0 +1,151 @@
+# The implementation agent, as an action an app repo's workflow uses
+# (examples/caller.yml). It checks the app out, reads its .indie-agents.yml,
+# sets it up, has Claude Code (Opus) write a reproduction test and a fix,
+# PROVES the fix itself (the test fails without it and passes with it, the
+# checks and whole suite pass), has Claude Code (Sonnet) check every
+# acceptance criterion independently, retries once, and only then commits
+# and opens a DRAFT pull request. Anything less: a comment on the issue
+# saying why, and nothing pushed.
+#
+# It is an action, not a reusable workflow, so the runner fetches all of
+# indie-agents at the pinned commit by itself (scripts, prompts, lib/): no
+# token is needed for a private indie-agents shared with the app's owner or
+# organisation (Settings -> Actions -> General -> Access).
+#
+# The issue text is untrusted. The model gets file tools and the repo's own
+# test commands only (no git push, no gh, no network tools), no GitHub token
+# in its step, and the subscription token is scrubbed from the commands it
+# runs. Its claims are not trusted either: run.mjs measures.
+name: Implement an issue
+description: Implement a labelled issue, prove the fix, open a draft pull request
+
+inputs:
+  issue:
+    description: The issue number to implement
+    required: true
+  claude-code-oauth-token:
+    description: From `claude setup-token`; the subscription the agents run on (pass a secret)
+    required: true
+  github-token:
+    description: Pushes the branch, opens the PR, comments (the job's github.token)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false   # no push token on disk while the model works
+    - name: Prepare
+      shell: bash
+      run: |
+        printf '.implement/\n' >> .git/info/exclude && mkdir -p .implement
+        echo "SRC=$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)" >> "$GITHUB_ENV"
+        echo "ISSUE=${{ inputs.issue }}" >> "$GITHUB_ENV"
+        echo "BRANCH=implement/issue-${{ inputs.issue }}" >> "$GITHUB_ENV"
+        echo "RUN_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$GITHUB_ENV"
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+    - shell: bash
+      run: npm ci --prefix "$SRC" --omit=dev --no-audit --no-fund
+
+    - name: Read .indie-agents.yml
+      id: config
+      shell: bash
+      run: node "$SRC/implement/config.mjs" .
+    - name: No usable config
+      if: steps.config.outputs.ok != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        WHY: ${{ steps.config.outputs.error }}
+      run: |
+        printf 'The implementation agent needs a valid `.indie-agents.yml` in this repository (%s). See contract/indie-agents.yml in indie-agents for the format.\n' "$WHY" > .implement/comment.md
+        gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body-file .implement/comment.md
+        exit 1
+
+    # the app's toolchain, from its config
+    - if: steps.config.outputs.node != '' && steps.config.outputs.node != '22'
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ steps.config.outputs.node }}
+    - if: steps.config.outputs.python != ''
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ steps.config.outputs.python }}
+    - if: steps.config.outputs.uv == 'true'
+      uses: astral-sh/setup-uv@v6
+    - if: steps.config.outputs.pnpm == 'true'
+      shell: bash
+      run: corepack enable
+    - name: Set the app up
+      shell: bash
+      run: node "$SRC/implement/setup.mjs"
+
+    # issue text reaches the scripts only through files, never through ${{ }}
+    - name: Write the task
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        gh issue view "$ISSUE" -R "$GITHUB_REPOSITORY" --json number,title,body,labels,url > .implement/issue.json
+        node -e '
+          const i = require("./.implement/issue.json");
+          const labels = i.labels.map(l => l.name).join(", ") || "(none)";
+          require("fs").writeFileSync(".implement/task.md",
+            `# Issue #${i.number}: ${i.title}\n\n${i.url}\nLabels: ${labels}\n\n${i.body || "(no description)"}\n`);
+        '
+
+    - name: Implement, prove, check
+      shell: bash
+      env:
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
+      run: |
+        npm install -g @anthropic-ai/claude-code@2.1.311 --no-audit --no-fund
+        node "$SRC/implement/run.mjs"
+
+    - name: Write the result
+      id: report
+      shell: bash
+      run: node "$SRC/implement/report.mjs"
+
+    - name: Open the draft pull request
+      if: steps.report.outputs.status == 'proven'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        BASE: ${{ github.event.repository.default_branch }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git checkout -B "$BRANCH"
+        git add -A
+        git commit -q -F .implement/title.txt
+        gh auth setup-git
+        git push -f "https://github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/$BRANCH"
+        pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number')
+        if [ -n "$pr" ]; then
+          gh pr edit "$pr" -R "$GITHUB_REPOSITORY" --title "$(cat .implement/title.txt)" --body-file .implement/body.md
+        else
+          gh pr create -R "$GITHUB_REPOSITORY" --draft --base "$BASE" --head "$BRANCH" \
+            --title "$(cat .implement/title.txt)" --body-file .implement/body.md
+          pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number')
+        fi
+        gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body "The implementation agent opened a draft pull request with a proven fix: #$pr"
+
+    - name: Say why there is no pull request
+      if: steps.report.outputs.status != 'proven' && steps.report.outputs.status != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body-file .implement/comment.md
+
+    - name: Report a failure on the issue
+      if: failure() && steps.config.outputs.ok == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        printf 'The implementation agent stopped with an error before it could finish. See the [run](%s).\n' "$RUN_URL" > .implement/failed.md
+        gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body-file .implement/failed.md

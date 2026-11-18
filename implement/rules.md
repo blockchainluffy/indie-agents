@@ -18,4 +18,4 @@ workflow anyway.
 
 You cannot commit, push or open the pull request; the workflow does that
 after checking your change. Leave the changes in the working tree, and do
-not touch `.implement/` or `.indie-agents-src/`.
+not touch `.implement/`.

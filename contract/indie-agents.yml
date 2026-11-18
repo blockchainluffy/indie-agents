@@ -1,7 +1,8 @@
 # .indie-agents.yml: how an app repo is set up and tested. Put it at the root
 # of the app repo. The judge reads docs and tests (so its reproduction spec
-# matches how the repo tests); the implementation workflow reads all of it.
-# Without it the workflow stops and says so on the issue.
+# matches how the repo tests); the implementation agent (the action
+# .github/actions/implement) reads all of it. Without it the agent stops and
+# says so on the issue.
 
 # What the agents read first for the architecture (relative paths).
 docs: [CLAUDE.md]
