@@ -25,6 +25,10 @@ Two agents that any Indie Box app can use:
                                               reproduce ▸ fix ▸ prove ▸ check ▸ draft PR
 ```
 
+**Integrating an app:** see [docs/integration.md](docs/integration.md): how to send
+feedback to the judge (endpoint, payload, answers, examples) and how to use
+the implementation agent in an app repository.
+
 ## Contracts
 
 - `contract/feedback-v1.md`: what an app posts.

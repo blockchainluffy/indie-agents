@@ -1,0 +1,453 @@
+# Integrating an Indie Box app with indie-agents
+
+This guide is for the developer of an Indie Box app. It explains the two
+things an app can use, and how to set each one up:
+
+1. **Feedback to issues.** The app sends a person's report to the feedback
+   judge. The judge checks the report against the app's code and, if the
+   problem is real, files a GitHub issue in the app's repository.
+2. **Issues to pull requests.** When a maintainer adds the label
+   `implement-agent` to an issue, the app repository's GitHub Actions run the
+   implementation agent. It writes a test that reproduces the problem, fixes
+   the code, proves the fix, and opens a draft pull request for a person to
+   review.
+
+The two parts are independent. An app can send feedback without using the
+implementation agent, and the agent works on any issue, including ones a
+person wrote by hand.
+
+indie-chat is the reference app: its "Send feedback" form, its
+`.indie-agents.yml` and its test kit are working examples of everything below.
+
+---
+
+## Part 1: Sending feedback to the judge
+
+### What you need
+
+- The judge's URL, for example `https://feedback.example.com/feedback`.
+- The shared secret (`FEEDBACK_SECRET` on the judge). Every app uses the same
+  one.
+- Your app's **registry id**: the `id` of your app in the Indie Box registry
+  (`registry/registry.json.in` in `brainbot-com/indie-box`), for example
+  `indie-chat` or `crefo-chat`. The judge uses it to find your repository.
+  See [Registering the app](#registering-the-app).
+
+### The request
+
+Send the report from your app's **server**, never directly from the browser:
+the secret must not reach the browser, and the fields that identify the
+sender must come from your server's session, not from what a browser sends.
+
+```
+POST /feedback
+Host: feedback.example.com
+Authorization: Bearer <FEEDBACK_SECRET>
+Content-Type: application/json
+```
+
+```json
+{
+  "version": 1,
+  "app": "indie-chat",
+  "id": "fb_0123456789abcdef",
+  "sentAt": "2026-11-18T14:05:00Z",
+  "deployment": "indie.chat",
+  "commit": "c791a21",
+  "sender": { "email": "person@example.com", "role": "member" },
+  "report": {
+    "what": "Test works for my own endpoint, but every chat message gets 401.",
+    "expected": "Chat should use the key I entered."
+  },
+  "images": ["data:image/png;base64,iVBORw0KGgo..."],
+  "context": {
+    "view": "agent", "agentName": "Writer", "appName": null, "appTemplate": null,
+    "workspace": "General", "lang": "en", "theme": "dark",
+    "userAgent": "Mozilla/5.0 ...", "viewport": "1440x900", "path": "/indie.chat.html"
+  }
+}
+```
+
+### The fields
+
+| Field | Required | Filled in by | Rule |
+|---|---|---|---|
+| `version` | yes | your server | Always `1`. |
+| `app` | yes | your server | Your registry id: lowercase letters, digits and `-`, at most 64 characters. |
+| `id` | yes | your server | `fb_` followed by 16 lowercase hex characters, new for every report. The judge ignores a second report with an id it has already seen. |
+| `sentAt` | yes | your server | The time of sending, ISO 8601 (`new Date().toISOString()`). |
+| `deployment` | yes | your server | A human-readable name of this installation (for example the brand name), at most 200 characters. |
+| `commit` | yes | your server | The commit the running app was built from (letters, digits, `.`, `_`, `-`, at most 80 characters), or `dev` if unknown. The judge checks out this commit; with `dev` it reads the default branch. |
+| `sender` | yes | your server | `email` (at most 254 characters) and `role` (at most 20) of the signed-in person. Shown only in the footer of the GitHub issue, never to the model. |
+| `report.what` | yes | the person | What went wrong, 1 to 5,000 characters. |
+| `report.expected` | no | the person | What they expected instead, at most 5,000 characters. |
+| `images` | no | the person | At most 3 screenshots as data URLs (`data:image/png`, `image/jpeg` or `image/webp`, base64), each at most 2 MB after decoding. The judge's model looks at them. They are kept on the judge, not uploaded to GitHub. |
+| `context` | no | your app | Where the person was. Only the keys shown above are kept, each cut to 300 characters; other keys are dropped. All are optional. |
+
+Keep the whole body under 10 MB.
+
+### The answers
+
+| Status | Body | Meaning |
+|---|---|---|
+| 202 | `{ "id": "fb_..." }` | Queued. The judge works through reports one at a time; a verdict takes 1 to 3 minutes. |
+| 200 | `{ "id": "fb_...", "duplicate": true }` | A report with this id was already received. Nothing new happens. |
+| 400 | `{ "error": "..." }` | The payload is invalid, or `app` is not in the registry (`unknown app "..."`). Do not retry the same payload. |
+| 401 | `{ "error": "unauthorized" }` | Wrong or missing secret. |
+| 413 | `{ "error": "too large" }` | The body is over 10 MB. |
+| 503 | `{ "error": "the app registry is unavailable, try again later" }` | The judge could not read the registry. Try again later. |
+
+The judge sends nothing back later. What happens to the report is visible in
+GitHub: a valid report becomes an issue with the label `validated-feedback`.
+Reports that are invalid, unclear or duplicates stay on the judge
+(`DATA_DIR/reports/<id>/verdict.json`).
+
+`GET /health` answers `{ "ok": true, "queued": 0, "busy": false, "dryRun": false }`.
+
+### Trying it with curl
+
+```bash
+curl -s https://feedback.example.com/feedback \
+  -H "Authorization: Bearer $FEEDBACK_SECRET" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "version": 1, "app": "indie-chat",
+    "id": "fb_'"$(openssl rand -hex 8)"'",
+    "sentAt": "'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'",
+    "deployment": "test", "commit": "dev",
+    "sender": { "email": "me@example.com", "role": "owner" },
+    "report": { "what": "Describe a real problem here." }
+  }'
+```
+
+### A server-side example (Node)
+
+This is the shape of indie-chat's `POST /api/feedback` (`server.js`,
+`feedbackPayload`), reduced to the essentials. The browser sends only what
+the person typed, the screenshots and the context; the server adds the rest.
+
+```js
+import crypto from 'node:crypto';
+
+const FEEDBACK_URL = process.env.FEEDBACK_WEBHOOK_URL;      // the judge's /feedback
+const FEEDBACK_SECRET = process.env.FEEDBACK_WEBHOOK_SECRET;
+const APP_ID = process.env.FEEDBACK_APP_ID || 'my-app';     // your registry id
+const COMMIT = process.env.APP_COMMIT || 'dev';             // set at build time
+
+app.post('/api/feedback', requireAuth, rateLimitPerUser, async (req, res) => {
+  const { what, expected, images = [], context = {} } = req.body || {};
+  if (typeof what !== 'string' || !what.trim()) return res.status(400).json({ error: 'Please say what went wrong.' });
+  // validate lengths and images here with the same limits as the table above
+
+  const payload = {
+    version: 1,
+    app: APP_ID,
+    id: 'fb_' + crypto.randomBytes(8).toString('hex'),
+    sentAt: new Date().toISOString(),
+    deployment: 'My App',
+    commit: COMMIT,
+    sender: { email: req.user.email, role: req.user.role },   // from the session, never from the browser
+    report: { what: what.trim(), expected: (expected || '').trim() },
+    images,
+    context,
+  };
+  const r = await fetch(FEEDBACK_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + FEEDBACK_SECRET },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15000),
+  }).catch(() => null);
+  if (!r || !r.ok) return res.status(502).json({ error: 'The report could not be delivered. Please try again later.' });
+  res.json({ ok: true, id: payload.id });
+});
+```
+
+Recommendations:
+
+- Hide the form when `FEEDBACK_WEBHOOK_URL` is not set.
+- Limit how often one person can send (indie-chat allows 5 per 10 minutes).
+- Tell the person on the form what is sent: their text, screenshots, email
+  and role, the page they were on, the app version, their browser and
+  language.
+- Send once. If the judge does not answer with 2xx, tell the person to try
+  again rather than retrying silently.
+
+For indie-chat itself, three settings do all of this:
+
+```
+FEEDBACK_WEBHOOK_URL=https://feedback.example.com/feedback
+FEEDBACK_WEBHOOK_SECRET=<the shared secret>
+FEEDBACK_APP_ID=indie-chat        # a rebranded deployment sets its own id
+```
+
+### Registering the app
+
+The judge finds the repository for `app` in this order:
+
+1. **The override file** on the judge (`APPS_OVERRIDE`), a JSON object such as
+   `{ "my-app": { "repo": "owner/my-app" } }`. Use it for testing on a fork,
+   or for an app that is not in the registry yet.
+2. **The Indie Box registry**: the entry with `"id": "my-app"` in
+   `registry/registry.json.in`, and its `source.repo`. An app that is
+   published to Indie Boxes is normally already there.
+
+The judge's GitHub token must be able to read that repository and create
+issues in it. For a fine-grained token, add the repository to the token
+(Contents: read, Issues: read and write). The token also needs Contents: read
+on `brainbot-com/indie-box` to read the registry.
+
+**Apps built on another app.** If your app's Dockerfile builds `FROM` the
+image of another registry app (for example `FROM ghcr.io/brainbot-com/indie-chat`),
+the judge also reads that app's code. If the cause of a problem is in the
+base app, the issue is filed in the base app's repository instead of yours.
+Nothing needs to be configured for this.
+
+---
+
+## Part 2: Using the implementation agent in an app repository
+
+### What it does
+
+When a maintainer adds the label `implement-agent` to an issue, a workflow in
+the app repository runs the indie-agents action. All work happens in the app
+repository's GitHub Actions, using its secrets and its Actions minutes.
+
+1. **Check first** (Claude Sonnet, read-only): is the problem still in the
+   current code, is the issue clear enough to act on, and is it a safe change
+   for one pull request? If any answer is no, the run stops and comments on
+   the issue. Nothing is written.
+2. **Implement** (Claude Opus): write a test that reproduces the problem,
+   confirm the test fails, fix the code, run the checks.
+3. **Prove** (the workflow itself, not the model):
+   - no protected path was changed, and at least one new test file exists;
+   - the new test **fails** on the code without the fix;
+   - the new test **passes** with the fix;
+   - the repository's checks and its whole test suite pass.
+4. **Independent check** (Claude Sonnet): does the test exercise the problem
+   as reported, and is every acceptance criterion met?
+5. **One retry** with the failure details, if step 3 or 4 fails.
+6. **Proven:** one commit on the branch `implement/issue-<n>` and a **draft**
+   pull request that carries the proof. **Not proven:** a comment on the issue
+   saying why, and nothing is pushed.
+
+The issue text is treated as untrusted input. The model can use file tools
+and only the commands your `.indie-agents.yml` lists. It cannot push, cannot
+call GitHub, and the subscription token is removed from the environment of
+the commands it runs.
+
+### Step 1: Add `.indie-agents.yml`
+
+Put this file at the root of the app repository. The full reference with
+comments is `contract/indie-agents.yml`.
+
+```yaml
+# What the agents read first to understand the architecture.
+docs: [CLAUDE.md]
+
+setup:
+  node: "22"            # a Node version (actions/setup-node); 22 is always installed
+  # python: "3.12"      # actions/setup-python
+  # uv: true            # astral-sh/setup-uv
+  # pnpm: true          # corepack enable
+  run:                  # commands that prepare the repo, in order
+    - npm ci
+
+# Must pass with the fix. The agent may run them as well.
+checks:
+  - npm run check
+
+tests:
+  run: npm test                 # the whole suite (required)
+  one: node --test {file}       # one test file; {file} is replaced (required)
+  dir: test/                    # where a new regression test goes (required)
+  example: test/server.test.mjs # a test that shows how this repo tests (recommended)
+
+# The agent must not change these. A change there is refused.
+# Always protected as well: .github/, .env*, .indie-agents.yml
+protected:
+  - "**/package-lock.json"
+```
+
+Rules for the fields:
+
+- `tests.run`, `tests.one` and `tests.dir` are required. Without them the agent
+  cannot prove a fix, so the run stops and comments on the issue.
+- Put `{file}` at the **end** of `tests.one`. The agent is allowed to run
+  exactly that command with any file, and the rule is built from the part
+  before `{file}`.
+- Each command must be a single line without backticks or `$(...)`.
+- A new regression test must be a file in `tests.dir` whose name contains
+  `test` or `spec` (for example `test/issue-12.test.mjs` or
+  `tests/test_issue_12.py`).
+- During the proof, every change outside `tests.dir` is temporarily removed.
+  Helpers the test needs must therefore already exist in the repository or be
+  added inside `tests.dir`.
+
+Examples for other stacks:
+
+```yaml
+# Python with uv and pytest
+docs: [README.md]
+setup:
+  python: "3.12"
+  uv: true
+  run: [uv sync]
+checks: [uv run ruff check .]
+tests:
+  run: uv run pytest -q
+  one: uv run pytest -q {file}
+  dir: tests/
+```
+
+```yaml
+# TypeScript with pnpm and vitest
+docs: [CLAUDE.md]
+setup:
+  node: "22"
+  pnpm: true
+  run: [pnpm install --frozen-lockfile]
+checks: [pnpm typecheck]
+tests:
+  run: pnpm vitest run
+  one: pnpm vitest run {file}
+  dir: test/
+protected: ["pnpm-lock.yaml"]
+```
+
+### Step 2: Give the agent a test it can copy
+
+The agent writes a test that reproduces the reported problem. It does that
+much better when the repository already has one test that shows how to start
+the app and fake its outside dependencies. Name that test in
+`tests.example`.
+
+indie-chat's example (`test/helpers/server.mjs` and `test/server.test.mjs`):
+
+- `startServer({ env })` boots the real server on a free port, in a throwaway
+  data folder, with one owner account and without the developer's `.env`;
+- `startModel({ respond })` starts a stand-in OpenAI-compatible model on
+  localhost that records every request and can answer with any status;
+- `srv.login()`, `srv.api(path, { token, body })` and `srv.chat(token, body)`
+  call the server the way the app does.
+
+Tests must not use real external services or secrets. Use stand-ins like
+these.
+
+### Step 3: Add the workflow
+
+Copy `examples/caller.yml` to `.github/workflows/implement.yml` and replace
+`COMMIT` with the full commit hash of indie-agents you want to run:
+
+```yaml
+name: Implement issue
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  implement:
+    if: github.event.label.name == 'implement-agent' && !github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: implement-${{ github.event.issue.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: blockchainluffy/indie-agents/.github/actions/implement@<full commit hash>
+        with:
+          issue: ${{ github.event.issue.number }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github-token: ${{ github.token }}
+```
+
+Workflows that run on `issues` events are read from the **default branch**,
+so this file must be merged there before a label can start a run.
+
+### Step 4: Configure the repository
+
+1. **Secret** `CLAUDE_CODE_OAUTH_TOKEN`: run `claude setup-token` on your
+   machine (it opens a browser sign-in and prints a token valid for one year),
+   then:
+   ```bash
+   gh secret set CLAUDE_CODE_OAUTH_TOKEN -R <owner>/<repo>
+   ```
+   The agent's model use counts against that subscription's limits.
+2. **Workflow permissions**: Settings → Actions → General → Workflow
+   permissions: "Read and write permissions", and tick "Allow GitHub Actions
+   to create and approve pull requests". Or:
+   ```bash
+   gh api -X PUT repos/<owner>/<repo>/actions/permissions/workflow \
+     -f default_workflow_permissions=write -F can_approve_pull_request_reviews=true
+   ```
+3. **Labels**:
+   ```bash
+   gh label create implement-agent -R <owner>/<repo> --color 5319e7 \
+     --description "Have the implementation agent open a draft PR"
+   gh label create validated-feedback -R <owner>/<repo> --color 0e8a16
+   ```
+4. **Access to indie-agents** (only while indie-agents is private): in
+   indie-agents, Settings → Actions → General → Access must allow your
+   repository ("Accessible from repositories owned by the user", or the
+   organisation's repositories). No token is needed for this.
+5. **Forks**: GitHub turns Actions and Issues off on a fork. Turn both on in
+   the fork's settings.
+
+### Step 5: Run it
+
+```bash
+gh issue edit <n> -R <owner>/<repo> --add-label implement-agent
+gh run watch -R <owner>/<repo>
+```
+
+Only people who can add labels (triage or write access) can start a run.
+Adding the label again re-runs the agent and updates the same branch and
+pull request.
+
+### Reading the result
+
+The run always ends with a comment on the issue, or a draft pull request.
+
+| Comment on the issue | Meaning | What to do |
+|---|---|---|
+| "opened a draft pull request with a proven fix: #m" | Proven. | Review the pull request; its body shows the proof table and each acceptance criterion. |
+| "checked this issue before implementing it and stopped" | The check before implementing said no. The comment shows which question failed and why. | Fix the issue text (or close the issue if the problem is gone) and add the label again. |
+| "could not prove a fix after 2 attempt(s)" | The proof or the independent check failed twice. The comment shows the failing step and its output. | Read the reasons; clarify the issue or fix it by hand. |
+| "made no change" | The agent changed nothing, usually because it could not reproduce the problem. | Read the agent's explanation in the comment. |
+| "did not finish" / "stopped with an error" | Claude Code failed (for example the subscription's limit was reached) or a setup step failed. | Open the run link in the comment. |
+| "needs a valid `.indie-agents.yml`" | The file is missing or invalid; the reason is in the comment. | Fix the file on the default branch. |
+
+### Updating indie-agents
+
+The workflow is pinned to one commit of indie-agents. To use a newer version,
+replace the hash in `.github/workflows/implement.yml` with the new commit's
+full hash and merge that change.
+
+---
+
+## Checklist
+
+Feedback:
+
+- [ ] The app's registry id is known, and the judge can resolve it (registry
+      or override).
+- [ ] The judge's token can read the app repository and create issues in it.
+- [ ] The app's server sends the payload with the shared secret and fills in
+      `app`, `id`, `sentAt`, `deployment`, `commit` and `sender` itself.
+
+Implementation agent:
+
+- [ ] `.indie-agents.yml` at the root, with `tests.run`, `tests.one` (ending in
+      `{file}`) and `tests.dir`.
+- [ ] An example test that shows how to start the app with stand-ins.
+- [ ] `.github/workflows/implement.yml` on the default branch, pinned to an
+      indie-agents commit.
+- [ ] Secret `CLAUDE_CODE_OAUTH_TOKEN`.
+- [ ] Workflow permissions: read and write, and pull requests allowed.
+- [ ] Labels `implement-agent` and `validated-feedback`.
+- [ ] Access to indie-agents allowed (while it is private).
