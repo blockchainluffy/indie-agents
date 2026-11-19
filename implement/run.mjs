@@ -27,6 +27,8 @@ const config = parseRepoConfig(fs.readFileSync('.indie-agents.yml', 'utf8')).con
 const issue = JSON.parse(fs.readFileSync(path.join(OUT, 'issue.json'), 'utf8'));
 const fill = (file, vars) => Object.entries(vars).reduce((t, [k, v]) => t.replaceAll(`{{${k}}}`, v), fs.readFileSync(path.join(HERE, file), 'utf8'));
 const MAX_ATTEMPTS = 2;
+const TMP = path.resolve(OUT, 'tmp');
+fs.mkdirSync(TMP, { recursive: true });
 
 /* one headless Claude Code run; returns its JSON result (or an error result) */
 function claude({ prompt, system, model, tools, allowed, maxTurns }) {
@@ -37,7 +39,9 @@ function claude({ prompt, system, model, tools, allowed, maxTurns }) {
     encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 30 * 60 * 1000,
     /* the subscription token is for Claude Code itself: strip it from what its
        commands (the repo's tests) see, and never let a key outrank it */
-    env: { ...process.env, ANTHROPIC_API_KEY: '', CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1' },
+    /* TMPDIR inside the checkout: the sandbox lets commands write there, and
+       a test that makes a temp folder (the server kits do) then works */
+    env: { ...process.env, ANTHROPIC_API_KEY: '', CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1', TMPDIR: TMP },
   });
   try { return JSON.parse(r.stdout); }
   catch { return { is_error: true, subtype: 'no_result', result: ((r.stderr || '') + (r.stdout || '')).slice(-1500) || 'Claude Code exited ' + r.status }; }

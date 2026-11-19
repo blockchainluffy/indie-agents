@@ -93,3 +93,21 @@ test('the check before implementing proceeds only on an explicit yes to everythi
   assert.equal(parsePrecheck(j({ ...yes, proceed: false })).proceed, false);
   assert.equal(parsePrecheck('no json').proceed, false);
 });
+
+test('the end-to-end check gets only its secrets, blanks them from output, and fails on a missing one', async () => {
+  const { runE2E } = await import('../core.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-'));
+  const config = parseRepoConfig(`
+tests: { run: "true", one: "true {file}", dir: test/ }
+e2e: { run: ["printf 'key=%s other=%s' \\"$E2E_KEY\\" \\"$OTHER_SECRET\\"; [ -n \\"$E2E_KEY\\" ]"], secrets: [E2E_KEY] }
+`).config;
+  const all = { E2E_KEY: 'sk-live-123456', OTHER_SECRET: 'must-not-appear', CLAUDE_CODE_OAUTH_TOKEN: 'x' };
+  const r = runE2E(dir, config, all);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.match(r.steps[0].output, /key=\[secret:E2E_KEY\] other=$/, 'blanked, and an unlisted secret is not passed');
+  assert.doesNotMatch(r.steps[0].output, /sk-live-123456/);
+  const missing = runE2E(dir, config, {});
+  assert.equal(missing.ok, false);
+  assert.match(missing.reason, /not set in the repository: E2E_KEY/);
+  assert.deepEqual(runE2E(dir, parseRepoConfig('tests: { run: "true", one: "true {file}", dir: test/ }').config, all), { ran: false, ok: true, reason: 'no e2e in .indie-agents.yml' });
+});

@@ -226,7 +226,10 @@ repository's GitHub Actions, using its secrets and its Actions minutes.
 4. **Independent check** (Claude Sonnet): does the test exercise the problem
    as reported, and is every acceptance criterion met?
 5. **One retry** with the failure details, if step 3 or 4 fails.
-6. **Proven:** one commit on the branch `implement/issue-<n>` and a **draft**
+6. **End to end** (optional, see [End-to-end tests](#end-to-end-tests)): the
+   repository's own tests against real services, run by the workflow with the
+   secrets your configuration names.
+7. **Proven:** one commit on the branch `implement/issue-<n>` and a **draft**
    pull request that carries the proof. **Not proven:** a comment on the issue
    saying why, and nothing is pushed.
 
@@ -314,6 +317,42 @@ tests:
 protected: ["pnpm-lock.yaml"]
 ```
 
+### End-to-end tests
+
+The proof in step 3 runs against stand-ins, so it cannot catch a problem
+that only the real service shows (for example a provider that rejects a
+request parameter). For that, a repository can add its own end-to-end tests
+against real services:
+
+```yaml
+e2e:
+  run: [npm run e2e]             # one or more commands
+  secrets: [E2E_ANTHROPIC_KEY]   # Actions secrets of the repo, by name
+  dir: e2e/                      # where the tests live
+  required: true                 # false: report a failure but still open the PR
+```
+
+How the workflow treats them:
+
+- They run **after** the proof and the independent check, and only for a
+  proven fix, in a **separate step**. Only the secrets named in `e2e.secrets`
+  are in that step's environment; the model never sees them.
+- A secret named there that the repository does not have counts as a
+  failure, not as a skipped check.
+- Their output goes into the pull request or the issue comment with every
+  secret value replaced by `[secret:NAME]`.
+- `e2e.dir` is protected: the agent cannot change these tests, and it cannot
+  run them. People write and own them, because they run with real
+  credentials.
+- If `required` is true (the default) and they fail, there is no pull
+  request. Without an `e2e` section the pull request says "End to end: not
+  checked".
+
+Use a separate key with low limits for these tests, not a personal one. The
+caller workflow must pass the repository's secrets to the action
+(`secrets: ${{ toJSON(secrets) }}`, see Step 3); the action only reads the
+names you list.
+
 ### Step 2: Give the agent a test it can copy
 
 The agent writes a test that reproduces the reported problem. It does that
@@ -364,6 +403,8 @@ jobs:
           issue: ${{ github.event.issue.number }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github-token: ${{ github.token }}
+          # for the end-to-end check: only the names in e2e.secrets are used
+          secrets: ${{ toJSON(secrets) }}
 ```
 
 Workflows that run on `issues` events are read from the **default branch**,

@@ -3,8 +3,9 @@
 # sets it up, has Claude Code (Opus) write a reproduction test and a fix,
 # PROVES the fix itself (the test fails without it and passes with it, the
 # checks and whole suite pass), has Claude Code (Sonnet) check every
-# acceptance criterion independently, retries once, and only then commits
-# and opens a DRAFT pull request. Anything less: a comment on the issue
+# acceptance criterion independently, retries once, runs the repo's own
+# end-to-end tests against real services if it has any (e2e in
+# .indie-agents.yml), and only then commits and opens a DRAFT pull request. Anything less: a comment on the issue
 # saying why, and nothing pushed.
 #
 # It is an action, not a reusable workflow, so the runner fetches all of
@@ -29,6 +30,13 @@ inputs:
   github-token:
     description: Pushes the branch, opens the PR, comments (the job's github.token)
     required: true
+  secrets:
+    description: >-
+      toJSON(secrets) from the caller, for the end-to-end check. Only the
+      names .indie-agents.yml lists under e2e.secrets are used, and only in
+      the end-to-end step, never where the model runs.
+    required: false
+    default: "{}"
 
 runs:
   using: composite
@@ -97,6 +105,23 @@ runs:
             `# Issue #${i.number}: ${i.title}\n\n${i.url}\nLabels: ${labels}\n\n${i.body || "(no description)"}\n`);
         '
 
+    # The agent's commands run in Claude Code's sandbox: with
+    # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB set (run.mjs), every Bash call is
+    # sandboxed on Linux, and the sandbox needs bubblewrap and socat. Ubuntu
+    # 24.04 also stops bubblewrap through AppArmor's limit on unprivileged user
+    # namespaces; that is lifted on this throwaway runner only. Without this,
+    # every command the agent tries is refused ("sandbox needs socat").
+    - name: Sandbox for the agent's commands
+      shell: bash
+      run: |
+        sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap socat > /dev/null
+        if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
+          sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
+        bwrap --ro-bind / / --dev /dev --proc /proc --unshare-user --unshare-net true \
+          && echo "sandbox: bubblewrap $(bwrap --version | cut -d' ' -f2) works" \
+          || { echo "::error::bubblewrap cannot start on this runner, so the agent could not run any command"; exit 1; }
+
     - name: Implement, prove, check
       shell: bash
       env:
@@ -104,6 +129,12 @@ runs:
       run: |
         npm install -g @anthropic-ai/claude-code@2.1.311 --no-audit --no-fund
         node "$SRC/implement/run.mjs"
+
+    - name: End-to-end check
+      shell: bash
+      env:
+        E2E_SECRETS: ${{ inputs.secrets }}
+      run: node "$SRC/implement/e2e.mjs"
 
     - name: Write the result
       id: report

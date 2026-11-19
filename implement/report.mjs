@@ -13,6 +13,14 @@ const quiet = t => String(t || '').replace(/(^|[^\w`])@(?=[\w-])/g, '$1@\u200b')
 const run = process.env.RUN_URL ? `[run](${process.env.RUN_URL})` : 'the workflow run';
 const tick = ok => (ok ? '✅' : '❌');
 
+/* what the end-to-end check did, in one block (or a plain note that there is none) */
+function e2eLines(e) {
+  if (!e || !e.ran) return [`**End to end:** not checked${e && e.reason ? ` (${e.reason})` : ''}.`];
+  return [`**End to end:** ${e.ok ? 'passed' : (e.required ? 'FAILED' : 'failed (not required)')}`, '',
+    ...(e.steps.length ? [proofTable(e)] : []),
+    ...e.steps.filter(s => !s.pass).map(s => '\n```\n' + s.output.slice(-1500) + '\n```')];
+}
+
 export function proofTable(proof) {
   return ['| Step | Command | Result |', '|---|---|---|',
     ...proof.steps.map(s => `| ${s.step} | \`${s.cmd.replace(/\|/g, '\\|')}\` | ${tick(s.pass)} exit ${s.code} |`)].join('\n');
@@ -27,6 +35,7 @@ if (outcome.status === 'proven') {
     '## Proof', '',
     `Regression test: ${outcome.proof.testFiles.map(f => '`' + f + '`').join(', ')}. It fails on the code without this change and passes with it; the repository's checks and whole suite pass.`, '',
     proofTable(outcome.proof), '',
+    ...e2eLines(outcome.e2e), '',
     '### Independent check', '',
     `${tick(c.testReproducesProblem)} the test exercises the problem as reported`,
     ...c.criteria.map(x => `${tick(x.met)} **${x.id}**: ${quiet(x.why)}`),
@@ -50,6 +59,7 @@ if (outcome.status === 'proven') {
                '', 'Edit the issue and add the label again to retry.');
   }
   if (last.proof && last.proof.steps && last.proof.steps.length) lines.push('', proofTable(last.proof));
+  if (outcome.e2e && outcome.e2e.ran !== undefined && (outcome.e2e.ran || !outcome.e2e.ok)) lines.push('', ...e2eLines(outcome.e2e));
   if (last.check && last.check.criteria) lines.push('', ...last.check.criteria.map(x => `${tick(x.met)} **${x.id}**: ${quiet(x.why)}`), ...(last.check.reasons || []).map(r => '- ' + quiet(r)));
   if (outcome.summary) lines.push('', '<details><summary>What the agent said</summary>', '', quiet(outcome.summary), '', '</details>');
   lines.push('', `See the ${run}.`);

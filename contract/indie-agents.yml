@@ -25,8 +25,19 @@ tests:
   dir: test/                              # where a regression test goes (required)
   example: test/server.test.mjs           # a test that shows how this repo tests (optional)
 
+# Optional: the repo's own end-to-end tests against REAL services. The
+# workflow runs them after the proof, for a proven fix only, in a separate
+# step with exactly the secrets named here (Actions secrets of the repo). A
+# required check that fails means no pull request. People write and own these
+# tests: e2e.dir is protected from the agent, and the agent cannot run them.
+# e2e:
+#   run: [npm run e2e]          # one or more commands (required in this section)
+#   secrets: [E2E_ANTHROPIC_KEY] # Actions secrets to pass, by name
+#   dir: e2e/                   # where they live (made protected)
+#   required: true              # false: a failure is reported but does not block
+
 # Never changed by the agent; a change there is refused. Always added:
-# .github/, .env*, .indie-agents.yml
+# .github/, .env*, .indie-agents.yml, and e2e.dir
 protected:
   - project/vendor/
   - "**/package-lock.json"

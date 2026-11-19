@@ -18,11 +18,11 @@ const TAIL = 3000;
    file when NODE_TEST_CONTEXT is inherited) */
 export function cleanEnv(env = process.env) {
   const out = { ...env };
-  for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN', 'NODE_TEST_CONTEXT']) delete out[k];
+  for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN', 'NODE_TEST_CONTEXT', 'E2E_SECRETS']) delete out[k];
   return out;
 }
-export function sh(cmd, { cwd, timeoutMs = 15 * 60 * 1000 } = {}) {
-  const r = spawnSync('sh', ['-c', cmd], { cwd, env: cleanEnv(), encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
+export function sh(cmd, { cwd, timeoutMs = 15 * 60 * 1000, env = {} } = {}) {
+  const r = spawnSync('sh', ['-c', cmd], { cwd, env: { ...cleanEnv(), ...env }, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
   const output = ((r.stdout || '') + (r.stderr || '')).slice(-TAIL);
   return { cmd, code: r.status === null ? (r.error ? 'timeout' : 'killed') : r.status, output };
 }
@@ -85,6 +85,28 @@ export function prove(cwd, config) {
   const failed = steps.filter(s => !s.pass);
   if (failed.length) return fail('failed: ' + failed.map(s => `${s.step}: ${s.cmd}`).join('; '));
   return { ok: true, steps, testFiles, sourceFiles: files };
+}
+
+/* The end-to-end check: the repo's own scenario tests (e2e.run) against real
+   services, with exactly the secrets e2e.secrets names, taken from all of the
+   repo's secrets (the caller passes toJSON(secrets)). Output goes onto
+   GitHub, so every secret value is blanked out of it. A missing secret is a
+   failure, not a skipped check. Returns { ran, ok, required, steps, reason }. */
+export function runE2E(cwd, config, allSecrets) {
+  const e = config.e2e;
+  if (!e) return { ran: false, ok: true, reason: 'no e2e in .indie-agents.yml' };
+  const missing = e.secrets.filter(n => !allSecrets[n]);
+  if (missing.length) return { ran: false, ok: false, required: e.required, steps: [], reason: 'these secrets are not set in the repository: ' + missing.join(', ') };
+  const env = Object.fromEntries(e.secrets.map(n => [n, String(allSecrets[n])]));
+  const blank = t => e.secrets.reduce((s, n) => (env[n].length >= 4 ? s.split(env[n]).join(`[secret:${n}]`) : s), t);
+  const steps = [];
+  for (const cmd of e.run) {
+    const r = sh(cmd, { cwd, env, timeoutMs: 20 * 60 * 1000 });
+    steps.push({ step: 'end to end', cmd, code: r.code, output: blank(r.output), pass: r.code === 0 });
+    if (r.code !== 0) break;
+  }
+  const ok = steps.every(s => s.pass);
+  return { ran: true, ok, required: e.required, steps, reason: ok ? '' : 'failed: ' + steps.filter(s => !s.pass).map(s => s.cmd).join('; ') };
 }
 
 /* The independent check's answer: the LAST ```json block, and it counts as

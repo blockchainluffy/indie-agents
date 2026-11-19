@@ -28,3 +28,5 @@ jobs:
           issue: ${{ github.event.issue.number }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github-token: ${{ github.token }}
+          # for the end-to-end check: only the names in e2e.secrets are used
+          secrets: ${{ toJSON(secrets) }}

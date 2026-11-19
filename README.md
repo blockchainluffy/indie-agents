@@ -96,8 +96,12 @@ What a run does (`implement/run.mjs`):
    test exercise the reported problem, and is each ACn met?
 4. **One retry** with the failure details. If the fix is still not proven,
    the issue gets a comment saying why, and nothing is pushed.
-5. **Proven:** one commit on `implement/issue-<n>` and a draft PR whose body
-   carries the proof table and the check's verdict for each criterion.
+5. **End to end** (only if `.indie-agents.yml` has `e2e`): the repo's own
+   tests against real services, in a separate step with only the secrets the
+   config names. A required one that fails means no PR.
+6. **Proven:** one commit on `implement/issue-<n>` and a draft PR whose body
+   carries the proof table, the end-to-end result and the check's verdict for
+   each criterion.
 
 Only code-level tests for now: a problem only visible in a browser needs a
 repo that can test it without one, or a headless browser added to its setup
