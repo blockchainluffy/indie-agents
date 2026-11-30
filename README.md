@@ -47,6 +47,11 @@ the implementation agent in an app repository.
 - **Safety:** the model runs in a throwaway container with only read, grep,
   find and ls, a read-only root, no capabilities, no token, and the sender's
   identity never in the prompt.
+- **Screen recordings:** a report may carry one video (MP4, MOV or WebM, at
+  most 25 MB). The model cannot play it, so ffmpeg, in a container of the
+  runner image without network, takes at most 12 still frames from the first
+  3 minutes and the model reads those in time order. The video stays on the
+  judge.
 - **Filing:** a valid verdict needs confidence ≥ 0.7 and a second
   independent run that agrees (at ≥ 0.5). A person reviews the issue before
   labelling it. The issue must be in the format, or the

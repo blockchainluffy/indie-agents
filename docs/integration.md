@@ -60,6 +60,7 @@ Content-Type: application/json
     "expected": "Chat should use the key I entered."
   },
   "images": ["data:image/png;base64,iVBORw0KGgo..."],
+  "video": "data:video/quicktime;base64,AAAAFGZ0eXBxdCAg...",
   "context": {
     "view": "agent", "agentName": "Writer", "appName": null, "appTemplate": null,
     "workspace": "General", "lang": "en", "theme": "dark",
@@ -82,9 +83,10 @@ Content-Type: application/json
 | `report.what` | yes | the person | What went wrong, 1 to 5,000 characters. |
 | `report.expected` | no | the person | What they expected instead, at most 5,000 characters. |
 | `images` | no | the person | At most 3 screenshots as data URLs (`data:image/png`, `image/jpeg` or `image/webp`, base64), each at most 2 MB after decoding. The judge's model looks at them. They are kept on the judge, not uploaded to GitHub. |
+| `video` | no | the person | One screen recording as a data URL: `data:video/mp4`, `video/quicktime` (MOV, what macOS records) or `video/webm`, base64, at most 25 MB after decoding. Its first bytes must match its type (`ftyp` at byte 4 for MP4 and MOV, `1A 45 DF A3` for WebM). The model cannot play video, so the judge takes at most 12 still frames from the first 3 minutes (where the picture changes, plus the first and last moment) and shows those, named by their time. The video and the frames are kept on the judge, not uploaded to GitHub. |
 | `context` | no | your app | Where the person was. Only the keys shown above are kept, each cut to 300 characters; other keys are dropped. All are optional. |
 
-Keep the whole body under 10 MB.
+Keep the whole body under 40 MB (a 25 MB video is about 34 MB as base64).
 
 ### The answers
 
@@ -94,7 +96,7 @@ Keep the whole body under 10 MB.
 | 200 | `{ "id": "fb_...", "duplicate": true }` | A report with this id was already received. Nothing new happens. |
 | 400 | `{ "error": "..." }` | The payload is invalid, or `app` is not in the registry (`unknown app "..."`). Do not retry the same payload. |
 | 401 | `{ "error": "unauthorized" }` | Wrong or missing secret. |
-| 413 | `{ "error": "too large" }` | The body is over 10 MB. |
+| 413 | `{ "error": "too large" }` | The body is over 40 MB. |
 | 503 | `{ "error": "the app registry is unavailable, try again later" }` | The judge could not read the registry. Try again later. |
 
 The judge sends nothing back later. What happens to the report is visible in
@@ -124,7 +126,8 @@ curl -s https://feedback.example.com/feedback \
 
 This is the shape of indie-chat's `POST /api/feedback` (`server.js`,
 `feedbackPayload`), reduced to the essentials. The browser sends only what
-the person typed, the screenshots and the context; the server adds the rest.
+the person typed, the screenshots, the recording and the context; the server
+adds the rest.
 
 ```js
 import crypto from 'node:crypto';
@@ -135,9 +138,9 @@ const APP_ID = process.env.FEEDBACK_APP_ID || 'my-app';     // your registry id
 const COMMIT = process.env.APP_COMMIT || 'dev';             // set at build time
 
 app.post('/api/feedback', requireAuth, rateLimitPerUser, async (req, res) => {
-  const { what, expected, images = [], context = {} } = req.body || {};
+  const { what, expected, images = [], video, context = {} } = req.body || {};
   if (typeof what !== 'string' || !what.trim()) return res.status(400).json({ error: 'Please say what went wrong.' });
-  // validate lengths and images here with the same limits as the table above
+  // validate lengths, images and the video here with the same limits as the table above
 
   const payload = {
     version: 1,
@@ -149,13 +152,14 @@ app.post('/api/feedback', requireAuth, rateLimitPerUser, async (req, res) => {
     sender: { email: req.user.email, role: req.user.role },   // from the session, never from the browser
     report: { what: what.trim(), expected: (expected || '').trim() },
     images,
+    ...(video ? { video } : {}),
     context,
   };
   const r = await fetch(FEEDBACK_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + FEEDBACK_SECRET },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(60000),   // a report with a video takes longer to send
   }).catch(() => null);
   if (!r || !r.ok) return res.status(502).json({ error: 'The report could not be delivered. Please try again later.' });
   res.json({ ok: true, id: payload.id });
@@ -165,8 +169,13 @@ app.post('/api/feedback', requireAuth, rateLimitPerUser, async (req, res) => {
 Recommendations:
 
 - Hide the form when `FEEDBACK_WEBHOOK_URL` is not set.
+- Accepting a video: give the feedback route a JSON body limit of about
+  40 MB (only that route), and ask people to record only the app's window,
+  because a recording can show other windows and tabs.
+- Send a video only to a judge that accepts it: an older judge refuses any
+  body over 10 MB. Update the judge first, then the apps.
 - Limit how often one person can send (indie-chat allows 5 per 10 minutes).
-- Tell the person on the form what is sent: their text, screenshots, email
+- Tell the person on the form what is sent: their text, screenshots, recording, email
   and role, the page they were on, the app version, their browser and
   language.
 - Send once. If the judge does not answer with 2xx, tell the person to try

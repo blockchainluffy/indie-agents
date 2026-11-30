@@ -10,8 +10,20 @@ export const IMAGES_MAX = 3;
 export const IMAGE_BYTES = 2 * 1024 * 1024;
 export const CONTEXT_KEYS = ['view', 'agentName', 'appName', 'appTemplate', 'workspace', 'lang', 'theme', 'userAgent', 'viewport', 'path'];
 export const VERDICTS = ['valid', 'invalid', 'unclear', 'duplicate', 'fixed_on_main'];
+/* One optional screen recording per report: its data URL type and the file
+   extension it is stored under. */
+export const VIDEO_BYTES = 25 * 1024 * 1024;
+export const VIDEO_TYPES = { mp4: 'mp4', quicktime: 'mov', webm: 'webm' };
 
 const str = (v, max) => typeof v === 'string' && v.length <= max;
+
+/* Whether the bytes are the kind of file the type says. MP4 and MOV both
+   start with an ISO media box whose type, at byte offset 4, is "ftyp"; WebM
+   (Matroska) starts with the EBML magic 1A 45 DF A3. */
+export function videoMatches(type, bytes) {
+  if (type === 'webm') return bytes.length >= 4 && bytes.readUInt32BE(0) === 0x1a45dfa3;
+  return bytes.length >= 8 && bytes.toString('latin1', 4, 8) === 'ftyp';
+}
 
 /* The same rules the box applies, checked again: the webhook is reachable by
    anyone who has the secret, and the id becomes a folder name. Returns the
@@ -39,6 +51,15 @@ export function validateReport(b) {
     if (bytes.length > IMAGE_BYTES) return { error: 'image too large' };
     decoded.push({ ext: m[1] === 'jpeg' ? 'jpg' : m[1], bytes });
   }
+  let video = null;
+  if (b.video != null) {
+    const m = typeof b.video === 'string' && /^data:video\/(mp4|quicktime|webm);base64,([A-Za-z0-9+/=]+)$/.exec(b.video);
+    if (!m) return { error: 'bad video (an MP4, MOV or WebM data URL)' };
+    const bytes = Buffer.from(m[2], 'base64');
+    if (bytes.length > VIDEO_BYTES) return { error: 'video too large' };
+    if (!videoMatches(m[1], bytes)) return { error: 'the video is not the kind of file its type says' };
+    video = { ext: VIDEO_TYPES[m[1]], bytes };
+  }
   const c = b.context && typeof b.context === 'object' ? b.context : {};
   const context = {};
   for (const k of CONTEXT_KEYS) context[k] = typeof c[k] === 'string' ? c[k].slice(0, 300) : null;
@@ -48,9 +69,11 @@ export function validateReport(b) {
       sender: { email: s.email, role: s.role },
       report: { what: r.what, expected: r.expected || '' },
       imageCount: decoded.length,
+      video: video ? { ext: video.ext, bytes: video.bytes.length } : null,
       context,
     },
     images: decoded,
+    video,
   };
 }
 
@@ -167,8 +190,11 @@ export const quietMentions = s => String(s).replace(/(^|[^\w`])@(?=[\w-])/g, '$1
 /* The issue a fixing agent will read: the model's write-up, the evidence as
    links at the exact commits that were judged, and a footer only the service
    writes (who reported it is never shown to the model). repos/shas name each
-   tree: repo and main are the app's repo, upstream the one it is built on. */
-export function renderIssue({ verdict, report, repos, shas, judgedAt }) {
+   tree: repo and main are the app's repo, upstream the one it is built on.
+   videoFrames: how many frames of the screen recording were attached to the
+   model's message (0 when the recording could not be read), or null without
+   a recording. */
+export function renderIssue({ verdict, report, repos, shas, judgedAt, videoFrames = null }) {
   const link = e => {
     let { tree, path } = evidencePath(e.file);
     if (tree === 'upstream' && !repos.upstream) tree = 'repo';
@@ -194,6 +220,9 @@ export function renderIssue({ verdict, report, repos, shas, judgedAt }) {
     `- Judged ${judgedAt} at \`${shas.repo.slice(0, 12)}\`` + (shas.main !== shas.repo ? ` and main \`${shas.main.slice(0, 12)}\`` : '') +
       (verdict.confidence != null ? `, confidence ${verdict.confidence}` : ''),
     report.imageCount ? `- ${report.imageCount} screenshot(s) kept on the judge with the report` : '- No screenshots',
+    ...(videoFrames == null ? [] : [videoFrames > 0
+      ? `- A screen recording kept on the judge with the report (${videoFrames} frame(s) shown to the judging model)`
+      : '- A screen recording kept on the judge with the report (it could not be read, so it was not reviewed)']),
     '',
     '</details>',
   ];
