@@ -109,5 +109,5 @@ e2e: { run: ["printf 'key=%s other=%s' \\"$E2E_KEY\\" \\"$OTHER_SECRET\\"; [ -n 
   const missing = runE2E(dir, config, {});
   assert.equal(missing.ok, false);
   assert.match(missing.reason, /not set in the repository: E2E_KEY/);
-  assert.deepEqual(runE2E(dir, parseRepoConfig('tests: { run: "true", one: "true {file}", dir: test/ }').config, all), { ran: false, ok: true, reason: 'no e2e in .indie-agents.yml' });
+  assert.deepEqual(runE2E(dir, parseRepoConfig('tests: { run: "true", one: "true {file}", dir: test/ }').config, all), { ran: false, ok: true, reason: 'no e2e in .indie-feedback-loop.yml' });
 });

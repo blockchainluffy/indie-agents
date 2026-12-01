@@ -1,17 +1,16 @@
 # The implementation agent, as an action an app repo's workflow uses
-# (examples/caller.yml). It checks the app out, reads its .indie-agents.yml,
+# (examples/caller.yml). It checks the app out, reads its .indie-feedback-loop.yml,
 # sets it up, has Claude Code (Opus) write a reproduction test and a fix,
 # PROVES the fix itself (the test fails without it and passes with it, the
 # checks and whole suite pass), has Claude Code (Sonnet) check every
 # acceptance criterion independently, retries once, runs the repo's own
 # end-to-end tests against real services if it has any (e2e in
-# .indie-agents.yml), and only then commits and opens a DRAFT pull request. Anything less: a comment on the issue
+# .indie-feedback-loop.yml), and only then commits and opens a DRAFT pull request. Anything less: a comment on the issue
 # saying why, and nothing pushed.
 #
 # It is an action, not a reusable workflow, so the runner fetches all of
-# indie-agents at the pinned commit by itself (scripts, prompts, lib/): no
-# token is needed for a private indie-agents shared with the app's owner or
-# organisation (Settings -> Actions -> General -> Access).
+# indie-feedback-loop at the pinned commit by itself (scripts, prompts, lib/).
+# The repository is public, so no token is needed for that.
 #
 # The issue text is untrusted. The model gets file tools and the repo's own
 # test commands only (no git push, no gh, no network tools), no GitHub token
@@ -33,7 +32,7 @@ inputs:
   secrets:
     description: >-
       toJSON(secrets) from the caller, for the end-to-end check. Only the
-      names .indie-agents.yml lists under e2e.secrets are used, and only in
+      names .indie-feedback-loop.yml lists under e2e.secrets are used, and only in
       the end-to-end step, never where the model runs.
     required: false
     default: "{}"
@@ -58,7 +57,7 @@ runs:
     - shell: bash
       run: npm ci --prefix "$SRC" --omit=dev --no-audit --no-fund
 
-    - name: Read .indie-agents.yml
+    - name: Read .indie-feedback-loop.yml
       id: config
       shell: bash
       run: node "$SRC/implement/config.mjs" .
@@ -69,7 +68,7 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
         WHY: ${{ steps.config.outputs.error }}
       run: |
-        printf 'The implementation agent needs a valid `.indie-agents.yml` in this repository (%s). See contract/indie-agents.yml in indie-agents for the format.\n' "$WHY" > .implement/comment.md
+        printf 'The implementation agent needs a valid `.indie-feedback-loop.yml` in this repository (%s). The format is described in https://github.com/blockchainluffy/indie-feedback-loop/blob/main/contract/indie-feedback-loop.yml\n' "$WHY" > .implement/comment.md
         gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body-file .implement/comment.md
         exit 1
 

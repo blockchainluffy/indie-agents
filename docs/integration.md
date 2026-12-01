@@ -1,4 +1,4 @@
-# Integrating an Indie Box app with indie-agents
+# Integrating an Indie Box app with indie-feedback-loop
 
 This guide is for the developer of an Indie Box app. It explains the two
 things an app can use, and how to set each one up:
@@ -17,7 +17,7 @@ implementation agent, and the agent works on any issue, including ones a
 person wrote by hand.
 
 indie-chat is the reference app: its "Send feedback" form, its
-`.indie-agents.yml` and its test kit are working examples of everything below.
+`.indie-feedback-loop.yml` and its test kit are working examples of everything below.
 
 ---
 
@@ -218,7 +218,7 @@ Nothing needs to be configured for this.
 ### What it does
 
 When a maintainer adds the label `implement-agent` to an issue, a workflow in
-the app repository runs the indie-agents action. All work happens in the app
+the app repository runs the indie-feedback-loop action. All work happens in the app
 repository's GitHub Actions, using its secrets and its Actions minutes.
 
 1. **Check first** (Claude Sonnet, read-only): is the problem still in the
@@ -243,14 +243,14 @@ repository's GitHub Actions, using its secrets and its Actions minutes.
    saying why, and nothing is pushed.
 
 The issue text is treated as untrusted input. The model can use file tools
-and only the commands your `.indie-agents.yml` lists. It cannot push, cannot
+and only the commands your `.indie-feedback-loop.yml` lists. It cannot push, cannot
 call GitHub, and the subscription token is removed from the environment of
 the commands it runs.
 
-### Step 1: Add `.indie-agents.yml`
+### Step 1: Add `.indie-feedback-loop.yml`
 
 Put this file at the root of the app repository. The full reference with
-comments is `contract/indie-agents.yml`.
+comments is `contract/indie-feedback-loop.yml`.
 
 ```yaml
 # What the agents read first to understand the architecture.
@@ -275,7 +275,7 @@ tests:
   example: test/server.test.mjs # a test that shows how this repo tests (recommended)
 
 # The agent must not change these. A change there is refused.
-# Always protected as well: .github/, .env*, .indie-agents.yml
+# Always protected as well: .github/, .env*, .indie-feedback-loop.yml
 protected:
   - "**/package-lock.json"
 ```
@@ -384,7 +384,7 @@ these.
 ### Step 3: Add the workflow
 
 Copy `examples/caller.yml` to `.github/workflows/implement.yml` and replace
-`COMMIT` with the full commit hash of indie-agents you want to run:
+`COMMIT` with the full commit hash of indie-feedback-loop you want to run:
 
 ```yaml
 name: Implement issue
@@ -407,7 +407,7 @@ jobs:
       group: implement-${{ github.event.issue.number }}
       cancel-in-progress: true
     steps:
-      - uses: blockchainluffy/indie-agents/.github/actions/implement@<full commit hash>
+      - uses: blockchainluffy/indie-feedback-loop/.github/actions/implement@<full commit hash>
         with:
           issue: ${{ github.event.issue.number }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -441,11 +441,7 @@ so this file must be merged there before a label can start a run.
      --description "Have the implementation agent open a draft PR"
    gh label create validated-feedback -R <owner>/<repo> --color 0e8a16
    ```
-4. **Access to indie-agents** (only while indie-agents is private): in
-   indie-agents, Settings → Actions → General → Access must allow your
-   repository ("Accessible from repositories owned by the user", or the
-   organisation's repositories). No token is needed for this.
-5. **Forks**: GitHub turns Actions and Issues off on a fork. Turn both on in
+4. **Forks**: GitHub turns Actions and Issues off on a fork. Turn both on in
    the fork's settings.
 
 ### Step 5: Run it
@@ -470,11 +466,11 @@ The run always ends with a comment on the issue, or a draft pull request.
 | "could not prove a fix after 2 attempt(s)" | The proof or the independent check failed twice. The comment shows the failing step and its output. | Read the reasons; clarify the issue or fix it by hand. |
 | "made no change" | The agent changed nothing, usually because it could not reproduce the problem. | Read the agent's explanation in the comment. |
 | "did not finish" / "stopped with an error" | Claude Code failed (for example the subscription's limit was reached) or a setup step failed. | Open the run link in the comment. |
-| "needs a valid `.indie-agents.yml`" | The file is missing or invalid; the reason is in the comment. | Fix the file on the default branch. |
+| "needs a valid `.indie-feedback-loop.yml`" | The file is missing or invalid; the reason is in the comment. | Fix the file on the default branch. |
 
-### Updating indie-agents
+### Updating indie-feedback-loop
 
-The workflow is pinned to one commit of indie-agents. To use a newer version,
+The workflow is pinned to one commit of indie-feedback-loop. To use a newer version,
 replace the hash in `.github/workflows/implement.yml` with the new commit's
 full hash and merge that change.
 
@@ -492,12 +488,11 @@ Feedback:
 
 Implementation agent:
 
-- [ ] `.indie-agents.yml` at the root, with `tests.run`, `tests.one` (ending in
+- [ ] `.indie-feedback-loop.yml` at the root, with `tests.run`, `tests.one` (ending in
       `{file}`) and `tests.dir`.
 - [ ] An example test that shows how to start the app with stand-ins.
 - [ ] `.github/workflows/implement.yml` on the default branch, pinned to an
-      indie-agents commit.
+      indie-feedback-loop commit.
 - [ ] Secret `CLAUDE_CODE_OAUTH_TOKEN`.
 - [ ] Workflow permissions: read and write, and pull requests allowed.
 - [ ] Labels `implement-agent` and `validated-feedback`.
-- [ ] Access to indie-agents allowed (while it is private).

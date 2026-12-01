@@ -1,4 +1,4 @@
-# indie-agents
+# indie-feedback-loop
 
 Two agents that any Indie Box app can use:
 
@@ -33,7 +33,7 @@ the implementation agent in an app repository.
 
 - `contract/feedback-v1.md`: what an app posts.
 - `contract/issue-format.md`: the sections every filed issue has.
-- `contract/indie-agents.yml`: the config file an app repo adds.
+- `contract/indie-feedback-loop.yml`: the config file an app repo adds.
 
 ## The judge
 
@@ -65,22 +65,21 @@ the implementation agent in an app repository.
 
 In an app repo:
 
-1. Add `.indie-agents.yml` (see `contract/indie-agents.yml`) and a test that
-   shows how the repo tests, for example one that boots the server with a
+1. Add `.indie-feedback-loop.yml` (see `contract/indie-feedback-loop.yml`)
+   and a test that shows how the repo tests, for example one that boots the server with a
    stand-in model.
 2. Add `examples/caller.yml` as `.github/workflows/implement.yml`, with
-   `COMMIT` replaced by the indie-agents commit to run (the full hash).
+   `COMMIT` replaced by the indie-feedback-loop commit to run (the full hash).
 3. The secret `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`, the
    subscription the agent runs on).
 4. Settings → Actions → General: "Read and write permissions" and "Allow
    GitHub Actions to create and approve pull requests". Create the label
    `implement-agent`.
 
-While indie-agents is private, its Settings → Actions → General → Access
-must allow the app repos (repositories owned by the same user, or in the
-same organisation). The runner then fetches the action, and with it all of
-indie-agents at that commit, by itself: no token. The job runs in the app
-repo's Actions, with its secrets and its minutes.
+This repository is public, so the runner fetches the action, and with it
+all of indie-feedback-loop at that commit, by itself: no token and no access
+setting are needed. The job runs in the app repo's Actions, with its secrets
+and its minutes.
 
 What a run does (`implement/run.mjs`):
 
@@ -90,7 +89,7 @@ What a run does (`implement/run.mjs`):
    written.
 1. **Implement** (Claude Code, Opus): write the test from the issue's
    "Reproduction test" section, see it fail, fix, run the checks. The agent
-   has file tools and only the commands in `.indie-agents.yml`. It has no git
+   has file tools and only the commands in `.indie-feedback-loop.yml`. It has no git
    push and no GitHub token, and the subscription token is scrubbed from what
    its commands see.
 2. **Prove** (the workflow itself, `implement/core.mjs`):
@@ -101,7 +100,7 @@ What a run does (`implement/run.mjs`):
    test exercise the reported problem, and is each ACn met?
 4. **One retry** with the failure details. If the fix is still not proven,
    the issue gets a comment saying why, and nothing is pushed.
-5. **End to end** (only if `.indie-agents.yml` has `e2e`): the repo's own
+5. **End to end** (only if `.indie-feedback-loop.yml` has `e2e`): the repo's own
    tests against real services, in a separate step with only the secrets the
    config names. A required one that fails means no PR.
 6. **Proven:** one commit on `implement/issue-<n>` and a draft PR whose body

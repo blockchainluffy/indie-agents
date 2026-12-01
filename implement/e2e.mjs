@@ -5,13 +5,13 @@
    Writes .implement/e2e.json and updates .implement/outcome.json. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseRepoConfig } from '../lib/repo-config.mjs';
+import { readRepoConfig } from '../lib/repo-config.mjs';
 import { runE2E } from './core.mjs';
 
 const OUT = '.implement';
 const outcomeFile = path.join(OUT, 'outcome.json');
 const outcome = fs.existsSync(outcomeFile) ? JSON.parse(fs.readFileSync(outcomeFile, 'utf8')) : null;
-const { config } = parseRepoConfig(fs.readFileSync('.indie-agents.yml', 'utf8'));
+const { config } = readRepoConfig('.');
 
 let result;
 if (!outcome || outcome.status !== 'proven') result = { ran: false, ok: true, reason: 'the fix was not proven, so the end-to-end check did not run' };

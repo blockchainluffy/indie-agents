@@ -13,13 +13,13 @@ subdomain; apps post reports to `https://<subdomain>/feedback`.
 2. DNS: an A record for the subdomain pointing at the droplet.
 3. The code and the data folder:
    ```
-   git clone https://github.com/blockchainluffy/indie-agents /opt/indie-agents
-   mkdir -p /srv/indie-agents
-   cd /opt/indie-agents
+   git clone https://github.com/blockchainluffy/indie-feedback-loop /opt/indie-feedback-loop
+   mkdir -p /srv/indie-feedback-loop
+   cd /opt/indie-feedback-loop
    cp deploy/.env.example deploy/.env    # fill it in
    ```
    With an override (testing on a fork), put the JSON file under
-   `/srv/indie-agents/` and set `APPS_OVERRIDE` to its path.
+   `/srv/indie-feedback-loop/` and set `APPS_OVERRIDE` to its path.
 4. Build the runner image the judge starts per report, then start it all:
    ```
    docker build -f judge/Dockerfile.runner -t indie-feedback-runner:latest judge
@@ -42,9 +42,9 @@ FEEDBACK_APP_ID=indie-chat
 ## Updating
 
 ```
-cd /opt/indie-agents && git pull
+cd /opt/indie-feedback-loop && git pull
 docker build -f judge/Dockerfile.runner -t indie-feedback-runner:latest judge
 cd deploy && docker compose up -d --build
 ```
 
-Reports, verdicts and the pi logs stay under `/srv/indie-agents/reports/`.
+Reports, verdicts and the pi logs stay under `/srv/indie-feedback-loop/reports/`.

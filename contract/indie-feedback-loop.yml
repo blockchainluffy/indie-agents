@@ -1,4 +1,4 @@
-# .indie-agents.yml: how an app repo is set up and tested. Put it at the root
+# .indie-feedback-loop.yml: how an app repo is set up and tested. Put it at the root
 # of the app repo. The judge reads docs and tests (so its reproduction spec
 # matches how the repo tests); the implementation agent (the action
 # .github/actions/implement) reads all of it. Without it the agent stops and
@@ -37,7 +37,7 @@ tests:
 #   required: true              # false: a failure is reported but does not block
 
 # Never changed by the agent; a change there is refused. Always added:
-# .github/, .env*, .indie-agents.yml, and e2e.dir
+# .github/, .env*, .indie-feedback-loop.yml, and e2e.dir
 protected:
   - project/vendor/
   - "**/package-lock.json"
