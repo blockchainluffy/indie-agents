@@ -3,6 +3,12 @@
 # needs a .indie-feedback-loop.yml (contract/indie-feedback-loop.yml) and the secret
 # CLAUDE_CODE_OAUTH_TOKEN. Only people who can label issues can start it.
 # indie-feedback-loop is pinned by commit: to take a newer version, change the hash.
+#
+# The tracking board (optional): the job runs in the environment
+# `feedback-board`, which only the default branch may use (Settings ->
+# Environments -> Deployment branches: main) and which holds the board's
+# credential, so no workflow on another branch can read it. Delete the
+# environment line and the project-* inputs to run without a board.
 name: Implement issue
 
 on:
@@ -22,6 +28,7 @@ jobs:
     concurrency:
       group: implement-${{ github.event.issue.number }}
       cancel-in-progress: true
+    environment: feedback-board
     steps:
       - uses: blockchainluffy/indie-feedback-loop/.github/actions/implement@COMMIT
         with:
@@ -30,3 +37,10 @@ jobs:
           github-token: ${{ github.token }}
           # for the end-to-end check: only the names in e2e.secrets are used
           secrets: ${{ toJSON(secrets) }}
+          # the tracking board: its owner and number, and one credential
+          project-owner: OWNER
+          project-number: NUMBER
+          project-token: ${{ secrets.PROJECT_TOKEN }}
+          # or a GitHub App instead of project-token:
+          # board-app-id: ${{ vars.BOARD_APP_ID }}
+          # board-app-key: ${{ secrets.BOARD_APP_KEY }}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateReport, lastTurn, parseVerdict, renderIssue, quietMentions, evidencePath, settle, issueProblems, checkIssue } from '../report.js';
+import { validateReport, lastTurn, parseVerdict, renderIssue, quietMentions, evidencePath, settle, issueProblems, checkIssue, filing } from '../report.js';
 import { buildPrompt } from '../prompt.js';
 import { baseUrlOf } from '../judge.js';
 
@@ -218,3 +218,74 @@ test('the issue says whether a screen recording was reviewed', () => {
   assert.match(renderIssue({ ...args, videoFrames: 12 }), /A screen recording kept on the judge with the report \(12 frame\(s\) shown to the judging model\)/);
   assert.match(renderIssue({ ...args, videoFrames: 0 }), /could not be read, so it was not reviewed/);
 });
+
+/* The judge decides the type of a report from its text: bug, feature or
+   feedback. Each type allows only some verdicts, has its own issue format,
+   and feedback is filed in the shared feedback repository. */
+test('a verdict carries its type, a missing type is a bug, and a verdict must fit its type', () => {
+  assert.equal(parseVerdict(fence({ verdict: 'invalid' })).verdict.type, 'bug', 'answers without a type are bugs');
+  assert.equal(parseVerdict(fence({ type: 'feature', verdict: 'exists' })).verdict.type, 'feature');
+  assert.equal(parseVerdict(fence({ type: 'feedback', verdict: 'invalid' })).verdict.verdict, 'invalid');
+  assert.match(parseVerdict(fence({ type: 'praise', verdict: 'valid' })).error, /unknown type "praise"/);
+  assert.match(parseVerdict(fence({ type: 'feature', verdict: 'fixed_on_main' })).error, /does not apply to a feature/);
+  assert.match(parseVerdict(fence({ type: 'bug', verdict: 'exists' })).error, /does not apply to a bug/);
+  assert.match(parseVerdict(fence({ type: 'feedback', verdict: 'unclear' })).error, /does not apply to a feedback/);
+  const fb = parseVerdict(fence({ type: 'feedback', verdict: 'valid', fileIn: 'upstream', issue: { title: 'T', body: 'b' } })).verdict;
+  assert.equal(fb.fileIn, 'app', 'feedback is never filed in the platform an app is built on');
+});
+
+const FEATURE = ['## Need', 'Owners want to export a chat.', '## Current behaviour', 'No export: project/indie-app.jsx:120',
+  '## Proposal', 'An Export button in the chat menu that downloads Markdown.', '## Acceptance criteria', '- AC1: GET /api/chats/:id/export returns Markdown',
+  '## Scope', 'server.js, project/indie-app.jsx'].join('\n');
+const FEEDBACK = ['## Summary', 'Likes the new sidebar.', '## What they said', '> The new sidebar is much easier to use', '## Where they were', 'Chat view'].join('\n');
+test('feature and feedback issues have their own sections, and only bugs need a reproduction test', () => {
+  assert.equal(issueProblems(FEATURE, 'feature'), null);
+  assert.match(issueProblems(FEATURE.replace('## Proposal', '## Idea'), 'feature'), /lacks "## Proposal"/);
+  assert.match(issueProblems(FEATURE.replace('AC1', 'one'), 'feature'), /not numbered/);
+  assert.match(issueProblems(FEATURE.replace('An Export button', '```js\nexport()\n```'), 'feature'), /code in Proposal/);
+  assert.equal(issueProblems(FEEDBACK, 'feedback'), null);
+  assert.match(issueProblems(FEEDBACK.replace('## Summary', '## Gist'), 'feedback'), /lacks "## Summary"/);
+  assert.match(issueProblems(FEATURE, 'bug'), /lacks "## Problem"/, 'a bug still needs the bug sections');
+  assert.equal(checkIssue({ type: 'feedback', verdict: 'valid', issue: { title: 'T', body: FEEDBACK } }).verdict, 'valid');
+  assert.equal(checkIssue({ type: 'feature', verdict: 'valid', issue: { title: 'T', body: FEEDBACK } }).verdict, 'unclear');
+});
+
+test('bugs and features are filed in the app repository, feedback in the feedback repository with the app in the title', () => {
+  const v = (type, extra = {}) => ({ type, verdict: 'valid', fileIn: 'app', issue: { title: 'The new sidebar is much easier to use' }, ...extra });
+  const where = (verdict, more = {}) => filing({ verdict, appRepo: 'blockchainluffy/indie-chat', feedbackRepo: 'blockchainluffy/indie-apps-feedback', ...more });
+  assert.deepEqual(where(v('bug')), { repo: 'blockchainluffy/indie-chat', title: 'The new sidebar is much easier to use', labels: ['validated-feedback', 'bug'] });
+  assert.deepEqual(where(v('feature')).labels, ['validated-feedback', 'feature']);
+  assert.equal(where(v('bug', { fileIn: 'upstream' }), { upstreamRepo: 'brainbot-com/indie-chat' }).repo, 'brainbot-com/indie-chat');
+  const fb = where(v('feedback'));
+  assert.equal(fb.repo, 'blockchainluffy/indie-apps-feedback');
+  assert.equal(fb.title, '[indie-chat] The new sidebar is much easier to use');
+  assert.deepEqual(fb.labels, ['validated-feedback', 'feedback']);
+  assert.equal(where(v('feedback', { issue: { title: '[indie-chat] Nice' } })).title, '[indie-chat] Nice', 'no second prefix');
+  assert.equal(filing({ verdict: v('feedback'), appRepo: 'blockchainluffy/indie-chat' }).repo, null, 'without a feedback repository it is not filed');
+});
+
+test('a feedback issue has no evidence section, and every issue links the app repository', () => {
+  const { report } = validateReport(good());
+  const args = { report, repos: { repo: 'blockchainluffy/indie-chat', main: 'blockchainluffy/indie-chat' }, shas: { repo: 'a'.repeat(40), main: 'a'.repeat(40) }, judgedAt: 'now' };
+  const feedback = renderIssue({ ...args, verdict: { type: 'feedback', verdict: 'valid', evidence: [], issue: { title: 'T', body: FEEDBACK } } });
+  assert.doesNotMatch(feedback, /## Evidence/);
+  assert.match(feedback, /App: `indie-chat` \(\[blockchainluffy\/indie-chat\]\(https:\/\/github\.com\/blockchainluffy\/indie-chat\)\)/);
+  assert.match(feedback, /Reported by: koch@brainbot\.com \(member\)/);
+  const bug = renderIssue({ ...args, verdict: { type: 'bug', verdict: 'valid', evidence: [], issue: { title: 'T', body: ISSUE } } });
+  assert.match(bug, /## Evidence\n\n_None given\._/);
+});
+
+/* indie-chat generates files from fenced blocks such as ```xlsx, and the
+   judging model quoted one inside a json string: the block must not end at
+   that fence (a real feature request failed this way). */
+test('a json verdict whose strings contain a Markdown fence is still read whole', () => {
+  const answer = 'Reasoning...\n```json\n' + JSON.stringify({ type: 'feature', verdict: 'exists', confidence: 0.8,
+    summary: 'files are only made from ```xlsx, ```docx and ```pdf blocks', reasons: ['see ```xlsx'] }, null, 2) + '\n```\n';
+  const v = parseVerdict(answer);
+  assert.equal(v.error, undefined);
+  assert.equal(v.verdict.summary, 'files are only made from ```xlsx, ```docx and ```pdf blocks');
+  assert.match(parseVerdict('```json\n{"verdict": "valid", "x": "a ```b\n').error, /does not parse/, 'an unclosed or broken block is still an error');
+  const two = '```json\n{"verdict":"invalid"}\n```\nthen\n```json\n{"verdict":"unclear"}\n```';
+  assert.equal(parseVerdict(two).verdict.verdict, 'unclear', 'the last block counts');
+});
+

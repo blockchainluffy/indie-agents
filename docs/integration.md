@@ -4,8 +4,11 @@ This guide is for the developer of an Indie Box app. It explains the two
 things an app can use, and how to set each one up:
 
 1. **Feedback to issues.** The app sends a person's report to the feedback
-   judge. The judge checks the report against the app's code and, if the
-   problem is real, files a GitHub issue in the app's repository.
+   judge. The judge decides whether it is a bug, a feature request or general
+   feedback. It checks bugs and features against the app's code and files the
+   ones that hold up as issues in the app's repository; general feedback goes
+   to a shared feedback repository. Each filed issue can also be added to a
+   tracking board (a GitHub Project).
 2. **Issues to pull requests.** When a maintainer adds the label
    `implement-agent` to an issue, the app repository's GitHub Actions run the
    implementation agent. It writes a test that reproduces the problem, fixes
@@ -435,14 +438,37 @@ so this file must be merged there before a label can start a run.
    gh api -X PUT repos/<owner>/<repo>/actions/permissions/workflow \
      -f default_workflow_permissions=write -F can_approve_pull_request_reviews=true
    ```
-3. **Labels**:
+3. **Labels** (`bug` usually exists already):
    ```bash
    gh label create implement-agent -R <owner>/<repo> --color 5319e7 \
      --description "Have the implementation agent open a draft PR"
    gh label create validated-feedback -R <owner>/<repo> --color 0e8a16
+   gh label create feature -R <owner>/<repo> --color 1d76db
    ```
+   The shared feedback repository needs `validated-feedback` and `feedback`.
 4. **Forks**: GitHub turns Actions and Issues off on a fork. Turn both on in
    the fork's settings.
+5. **The tracking board** (optional): the agent moves the issue's card to
+   `In Progress` when it starts, and to `In Review` (a draft pull request was
+   opened) or `Blocked` when it ends. The Actions `GITHUB_TOKEN` cannot change
+   projects, so:
+   - Create an environment `feedback-board` (Settings → Environments), with
+     "Deployment branches: Selected branches → main" and no required
+     reviewers. A label event runs the workflow from the default branch, so
+     the agent can read the environment; a workflow on any other branch
+     cannot.
+   - Put the credential in it: the secret `PROJECT_TOKEN` (a classic token
+     with only the `project` scope), or the variable `BOARD_APP_ID` and the
+     secret `BOARD_APP_KEY` of a GitHub App with Projects read and write and
+     Issues read, installed on the repository.
+   - In `implement.yml`: `environment: feedback-board` on the job, and the
+     inputs `project-owner`, `project-number` and `project-token` (or
+     `board-app-id` and `board-app-key`), as in `examples/caller.yml`.
+   - Protect the default branch (reviewed pull requests, CODEOWNERS for
+     `.github/`), so nobody adds a workflow that reads the credential
+     unreviewed.
+   A failure to update the board is a warning in the run's log and never
+   fails the run.
 
 ### Step 5: Run it
 
@@ -495,4 +521,6 @@ Implementation agent:
       indie-feedback-loop commit.
 - [ ] Secret `CLAUDE_CODE_OAUTH_TOKEN`.
 - [ ] Workflow permissions: read and write, and pull requests allowed.
-- [ ] Labels `implement-agent` and `validated-feedback`.
+- [ ] Labels `implement-agent`, `validated-feedback` and `feature` (and `bug`).
+- [ ] Optional board: the `feedback-board` environment (main only) with its
+      credential, and the `project-*` inputs in `implement.yml`.

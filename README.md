@@ -4,9 +4,12 @@ Two agents that any Indie Box app can use:
 
 1. **The feedback judge** (`judge/`, a service on a droplet). An app sends a
    person's report to it. The judge looks the app up in the Indie Box
-   registry, reads that app's code read-only, decides whether the report
-   describes a real problem, and files a GitHub issue for the real ones.
-   Each issue is written so a fix can be reproduced and proven.
+   registry, decides whether the report is a bug, a feature request or
+   general feedback, checks it (bugs and features against the app's code,
+   read-only), and files a GitHub issue for the ones that hold up: bugs and
+   features in the app's repo, feedback in a shared feedback repo. A bug
+   issue is written so a fix can be reproduced and proven. Each filed issue
+   can also go onto a tracking board (a GitHub Project) as "New".
 2. **The implementation agent** (`.github/actions/implement`, a GitHub
    Action an app repo's workflow uses). Labelling an issue `implement-agent`
    in an app repo runs it, in that repo's Actions. It writes a test that reproduces the problem, fixes
@@ -52,10 +55,18 @@ the implementation agent in an app repository.
   runner image without network, takes at most 12 still frames from the first
   3 minutes and the model reads those in time order. The video stays on the
   judge.
-- **Filing:** a valid verdict needs confidence ≥ 0.7 and a second
-  independent run that agrees (at ≥ 0.5). A person reviews the issue before
-  labelling it. The issue must be in the format, or the
-  report is kept as unclear.
+- **Types:** the model decides from the text whether a report is a `bug`,
+  a `feature` request or `feedback` (the form has no choice). Bugs and
+  features are checked against the code; feedback only for spam and abuse.
+- **Filing:** a valid bug or feature needs confidence ≥ 0.7 and a second
+  independent run that agrees (at ≥ 0.5); feedback is filed after one run.
+  The issue must be in its type's format, or the report is kept as unclear.
+  Every filed issue gets `validated-feedback` and its type as labels. Bugs
+  and features go to the app's repo; feedback to `FEEDBACK_REPO`, titled
+  `[<app repo name>] ...`. A person reviews an issue before labelling it.
+- **Board:** with `PROJECT_OWNER` and `PROJECT_NUMBER`, each filed issue is
+  added to that GitHub Project with Status "New" (see "The tracking board"
+  below). A failure there never stops the filing.
 - **Deploying:** see `deploy/README.md` (Docker Compose, Caddy, a subdomain).
 - **Running locally:** `npm install`, a `judge/.env` (see
   `deploy/.env.example`), `npm run judge`. The runner image is built with
@@ -110,6 +121,29 @@ What a run does (`implement/run.mjs`):
 Only code-level tests for now: a problem only visible in a browser needs a
 repo that can test it without one, or a headless browser added to its setup
 later.
+
+## The tracking board
+
+One GitHub Project (v2) shows every filed issue and where it stands. Its
+Status field has the options `New`, `Todo`, `In Progress`, `In Review`,
+`Blocked`, `Done` (exact names; `lib/project.mjs` looks them up by name).
+
+| Status | Set by |
+|---|---|
+| New | The judge, when it files the issue |
+| Todo | A person: it should be implemented |
+| In Progress | The implementation agent, when it starts |
+| In Review | The agent, when it opened a draft pull request |
+| Blocked | The agent, when it stopped without one |
+| Done | GitHub's built-in "Item closed" workflow (the pull request says `Closes #n`) |
+
+The Actions `GITHUB_TOKEN` cannot change projects, so the agent gets a
+second credential through the action's inputs: `project-token` (a token with
+the `project` scope), or `board-app-id` + `board-app-key` (a GitHub App with
+Projects read and write, which gets a fresh one-hour token per step). Keep it
+in an environment that only the default branch may use (see
+`examples/caller.yml`). A board failure is a warning in the run's log; it
+never fails the run.
 
 ## Development
 
