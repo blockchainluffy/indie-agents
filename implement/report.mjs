@@ -1,5 +1,6 @@
 /* Workflow step: turn .implement/outcome.json into what goes to GitHub:
-   title.txt + body.md for a proven fix's pull request, comment.md for the
+   title.txt + body.md for a proven change's pull request (a bug fix, or a
+   feature request: the label feature or enhancement), comment.md for the
    issue otherwise, and the status as a step output. Model text is posted, so
    @mentions in it are defused. */
 import fs from 'node:fs';
@@ -37,7 +38,7 @@ if (outcome.status === 'proven') {
     proofTable(outcome.proof), '',
     ...e2eLines(outcome.e2e), '',
     '### Independent check', '',
-    `${tick(c.testReproducesProblem)} the test exercises the problem as reported`,
+    `${tick(c.testReproducesProblem)} ${kind === 'feat' ? 'the test exercises the requested feature' : 'the test exercises the problem as reported'}`,
     ...c.criteria.map(x => `${tick(x.met)} **${x.id}**: ${quiet(x.why)}`),
     ...(c.reasons.length ? ['', ...c.reasons.map(r => '- ' + quiet(r))] : []), '',
     `Closes #${issue.number}`, '',
@@ -50,7 +51,7 @@ if (outcome.status === 'proven') {
     outcome.status === 'declined' ? 'The implementation agent checked this issue before implementing it and stopped. Nothing was changed.' :
     outcome.status === 'nochange' ? 'The implementation agent made no change.' :
     outcome.status === 'error' ? 'The implementation agent did not finish.' :
-    `The implementation agent could not prove a fix after ${outcome.attempts.length} attempt(s), so nothing was committed.`,
+    `The implementation agent could not prove the change after ${outcome.attempts.length} attempt(s), so nothing was committed.`,
     '', outcome.reason ? `**Why:** ${quiet(outcome.reason)}` : '',
   ];
   if (outcome.status === 'declined') {

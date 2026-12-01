@@ -3,13 +3,17 @@ prove it with a test.
 {{NOTES}}
 1. Read `.implement/task.md`, then the parts of {{DOCS}} that concern the
    issue: they describe the architecture.
-2. **Reproduce first.** Write the test described under "## Reproduction test"
-   in the issue as a new file in `{{TEST_DIR}}` (its name must contain
-   "test"), following how this repository tests{{EXAMPLE}}. Run it with
-   `{{TEST_ONE}}` (with `{file}` replaced by its path) and make sure it FAILS
-   on the current code for the reason the issue describes. If you cannot make
-   it fail, the problem is not reproduced: change nothing else and explain
-   why in your summary.
+2. **A failing test first.** For a bug, write the test described under
+   "## Reproduction test". For a feature request (the label `feature`, or an
+   issue without that section that asks for something new), write a test of
+   the requested behaviour from its acceptance criteria. Put it in a new file
+   in `{{TEST_DIR}}` (its name must contain "test"), following how this
+   repository tests{{EXAMPLE}}. Run it with `{{TEST_ONE}}` (with `{file}`
+   replaced by its path) and make sure it FAILS on the current code for the
+   right reason: the problem the issue describes, or the feature being
+   missing (not a typo, a wrong import or a broken setup). If you cannot make
+   it fail, the problem is not reproduced or the feature already exists:
+   change nothing else and explain why in your summary.
 3. Find the code path behind the issue and read it. Make the smallest change
    that meets every acceptance criterion (AC1, AC2, ...) in the issue. Match
    the surrounding code: its comment density, naming and idiom. No new
@@ -24,7 +28,7 @@ prove it with a test.
    reviewer should look at, or "None").
 
 After you finish, the workflow checks your work itself: it runs your test on
-the code without your fix (it must fail), with it (it must pass), the checks
+the code without your change (it must fail), with it (it must pass), the checks
 and the suite, and has someone else review each acceptance criterion. Only a
 change that passes all of that becomes a pull request.
 {{RETRY}}

@@ -110,7 +110,7 @@ for (let attempt = 1; attempt <= MAX_ATTEMPTS && !['declined', 'error'].includes
   if (check.verified) { Object.assign(outcome, { status: 'proven', reason: '', proof, check }); break; }
   failure = 'The independent check did not accept it.\n\n' +
     (check.criteria || []).filter(c => !c.met).map(c => `- ${c.id} not met: ${c.why}`).join('\n') +
-    (check.testReproducesProblem === false ? '\n- The test does not exercise the problem as reported.' : '') +
+    (check.testReproducesProblem === false ? '\n- The test does not exercise the reported problem (or, for a feature request, the requested behaviour).' : '') +
     '\n' + (check.reasons || []).map(r => '- ' + r).join('\n');
   outcome.reason = 'the independent check did not accept the fix';
   Object.assign(outcome, { proof, check });

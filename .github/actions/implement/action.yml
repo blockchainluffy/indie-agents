@@ -17,7 +17,7 @@
 # in its step, and the subscription token is scrubbed from the commands it
 # runs. Its claims are not trusted either: run.mjs measures.
 name: Implement an issue
-description: Implement a labelled issue, prove the fix, open a draft pull request
+description: Implement a labelled issue (a bug or a feature request), prove the change, open a draft pull request
 
 inputs:
   issue:
@@ -213,7 +213,7 @@ runs:
             --title "$(cat .implement/title.txt)" --body-file .implement/body.md
           pr=$(gh pr list -R "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number')
         fi
-        gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body "The implementation agent opened a draft pull request with a proven fix: #$pr"
+        gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body "The implementation agent opened a draft pull request with a proven change: #$pr"
 
     - name: Say why there is no pull request
       if: steps.report.outputs.status != 'proven' && steps.report.outputs.status != ''
