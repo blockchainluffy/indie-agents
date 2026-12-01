@@ -12,8 +12,9 @@ Two agents that any Indie Box app can use:
    can also go onto a tracking board (a GitHub Project) as "New".
 2. **The implementation agent** (`.github/actions/implement`, a GitHub
    Action an app repo's workflow uses). Labelling an issue `implement-agent`
-   in an app repo runs it, in that repo's Actions. It writes a test that reproduces the problem, fixes
-   it, PROVES the fix (the test fails without it and passes with it, the
+   in an app repo runs it, in that repo's Actions, for a bug or a feature
+   request alike. It writes a test that reproduces the problem (or checks the
+   requested feature), changes the code, PROVES the change (the test fails without it and passes with it, the
    checks and the whole suite pass, and an independent check confirms every
    acceptance criterion), and only then opens a draft pull request.
 

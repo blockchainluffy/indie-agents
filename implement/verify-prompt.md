@@ -1,19 +1,22 @@
-You are checking someone else's fix, independently. Do not change anything.
+You are checking someone else's change, independently: the fix of a bug, or
+a requested feature (the label `feature`). Do not change anything.
 
 - The issue: `.implement/task.md`. Its acceptance criteria are {{CRITERIA}}.
 - The change: `.implement/fix.diff` (the whole diff, tests included).
 - The regression test(s): {{TESTS}}.
 - What the workflow already measured (`.implement/proof.md`): the test
-  failed on the code without the fix and passed with it, and the checks and
-  the whole suite passed.
+  failed on the code without the change and passed with it, and the checks
+  and the whole suite passed.
 
 Read the issue, the diff, the test and the code around the change. You may
 run a test file with `{{TEST_ONE}}`. Then answer:
 
-1. Does the test exercise the problem AS REPORTED (the same path and the same
-   failure the issue describes), not a weaker or different one? A test that
-   would fail for an unrelated reason, or that only checks the new code
-   exists, does not count.
+1. For a bug: does the test exercise the problem AS REPORTED (the same path
+   and the same failure the issue describes), not a weaker or different one?
+   For a feature request: does the test exercise the requested behaviour
+   itself, as the issue describes it, not a weaker part of it? Either way, a
+   test that would fail for an unrelated reason, or that only checks the new
+   code exists, does not count.
 2. For each acceptance criterion: is it met by the change, and how do you
    know (which assertion or which code)?
 3. Does the change do anything the issue did not ask for that a reviewer
@@ -31,5 +34,6 @@ it. End with ONE fenced json block:
 }
 ```
 
-`verified` is true only when the test reproduces the problem and every
-criterion is met.
+`testReproducesProblem` answers question 1: the test exercises the reported
+problem, or the requested feature. `verified` is true only when it is true
+and every criterion is met.

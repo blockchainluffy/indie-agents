@@ -224,19 +224,26 @@ When a maintainer adds the label `implement-agent` to an issue, a workflow in
 the app repository runs the indie-feedback-loop action. All work happens in the app
 repository's GitHub Actions, using its secrets and its Actions minutes.
 
+It works on bugs and on feature requests (the label `feature`) the same way:
+for a bug the test reproduces the problem, for a feature request it checks
+the requested behaviour and fails because the feature is missing. Adding the
+label is the maintainer's decision to have the issue implemented.
+
 1. **Check first** (Claude Sonnet, read-only): is the problem still in the
-   current code, is the issue clear enough to act on, and is it a safe change
-   for one pull request? If any answer is no, the run stops and comments on
+   current code (or the feature still missing), is the issue clear enough to
+   act on, and is it a safe change for one pull request? If any answer is no, the run stops and comments on
    the issue. Nothing is written.
-2. **Implement** (Claude Opus): write a test that reproduces the problem,
-   confirm the test fails, fix the code, run the checks.
+2. **Implement** (Claude Opus): write a test that reproduces the problem (or
+   checks the requested feature), confirm the test fails, change the code,
+   run the checks.
 3. **Prove** (the workflow itself, not the model):
    - no protected path was changed, and at least one new test file exists;
-   - the new test **fails** on the code without the fix;
-   - the new test **passes** with the fix;
+   - the new test **fails** on the code without the change;
+   - the new test **passes** with the change;
    - the repository's checks and its whole test suite pass.
 4. **Independent check** (Claude Sonnet): does the test exercise the problem
-   as reported, and is every acceptance criterion met?
+   as reported (or the requested feature), and is every acceptance criterion
+   met?
 5. **One retry** with the failure details, if step 3 or 4 fails.
 6. **End to end** (optional, see [End-to-end tests](#end-to-end-tests)): the
    repository's own tests against real services, run by the workflow with the
@@ -487,9 +494,9 @@ The run always ends with a comment on the issue, or a draft pull request.
 
 | Comment on the issue | Meaning | What to do |
 |---|---|---|
-| "opened a draft pull request with a proven fix: #m" | Proven. | Review the pull request; its body shows the proof table and each acceptance criterion. |
+| "opened a draft pull request with a proven change: #m" | Proven. | Review the pull request; its body shows the proof table and each acceptance criterion. |
 | "checked this issue before implementing it and stopped" | The check before implementing said no. The comment shows which question failed and why. | Fix the issue text (or close the issue if the problem is gone) and add the label again. |
-| "could not prove a fix after 2 attempt(s)" | The proof or the independent check failed twice. The comment shows the failing step and its output. | Read the reasons; clarify the issue or fix it by hand. |
+| "could not prove the change after 2 attempt(s)" | The proof or the independent check failed twice. The comment shows the failing step and its output. | Read the reasons; clarify the issue or fix it by hand. |
 | "made no change" | The agent changed nothing, usually because it could not reproduce the problem. | Read the agent's explanation in the comment. |
 | "did not finish" / "stopped with an error" | Claude Code failed (for example the subscription's limit was reached) or a setup step failed. | Open the run link in the comment. |
 | "needs a valid `.indie-feedback-loop.yml`" | The file is missing or invalid; the reason is in the comment. | Fix the file on the default branch. |
