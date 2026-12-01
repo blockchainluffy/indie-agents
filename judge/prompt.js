@@ -4,6 +4,7 @@
    never sees it cannot leak it anywhere. Everything app-specific (which app,
    its docs, how it tests, what it is built on) is in the message, so the
    rubric is the same for every app. */
+import { frameLabel } from './frames.js';
 
 export const RUBRIC = `# You are judging a bug report, not fixing it
 
@@ -17,7 +18,9 @@ Your tools are read, grep, find and ls. Nothing else.
 ## How to judge
 
 1. Work out what the person did and what they saw. Screenshots often show
-   more than the text.
+   more than the text. A screen recording comes as still frames attached to
+   the message, named after their time in the video (0008.0s.jpg is at 8
+   seconds): look at them in time order to follow what happened.
 2. Read the documents the message lists for the architecture, then find the
    code path behind the report: the component, the route, the handler. Read
    it; do not judge from names alone.
@@ -96,8 +99,10 @@ Reason as much as you need, then end your answer with ONE fenced json block:
 
 /* The message: which app, its code and test conventions, the report, where
    the person was, what is already filed. repoConfig is the app's parsed
-   .indie-agents.yml (or null), upstream the app it is built on (or null). */
-export function buildPrompt({ report, app, upstream, repoConfig, commitKnown, knownIssues, imageNames = [] }) {
+   .indie-agents.yml (or null), upstream the app it is built on (or null).
+   frameNames: the frames of the screen recording under /video; videoUnreadable:
+   a recording came with the report but no frame could be taken from it. */
+export function buildPrompt({ report, app, upstream, repoConfig, commitKnown, knownIssues, imageNames = [], frameNames = [], videoUnreadable = false }) {
   const c = report.context || {};
   const ctx = [
     ['View', c.view], ['Agent open', c.agentName], ['App open', c.appName], ['App template', c.appTemplate],
@@ -105,6 +110,10 @@ export function buildPrompt({ report, app, upstream, repoConfig, commitKnown, kn
     ['Browser', c.userAgent], ['Window', c.viewport], ['Page', c.path],
   ].filter(([, v]) => v).map(([k, v]) => `- ${k}: ${v}`).join('\n') || '- (none)';
   const images = imageNames.length ? imageNames.map(n => `- /in/${n}`).join('\n') : '(none)';
+  const recording = frameNames.length
+    ? `${frameNames.length} frames from the person's screen recording are attached to this message, in time order:\n` +
+      frameNames.map(n => `- /video/${n} (at ${frameLabel(n)})`).join('\n')
+    : videoUnreadable ? 'A recording was attached, but it could not be read. Judge without it.' : '(none)';
   const issues = knownIssues.length
     ? knownIssues.map(i => `- #${i.number}: ${i.title}\n  ${i.excerpt.replace(/\s+/g, ' ')}`).join('\n')
     : '(none open)';
@@ -140,6 +149,10 @@ ${ctx}
 ## Screenshots
 
 ${images}
+
+## Screen recording
+
+${recording}
 
 ## Open issues already filed (for duplicates)
 

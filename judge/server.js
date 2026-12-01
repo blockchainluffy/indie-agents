@@ -6,8 +6,9 @@
    prove a fix. It never fixes anything.
 
    Everything it learns is kept per report under DATA_DIR/reports/<id>/:
-   report.json (what came in), images/, pi.jsonl (the model's whole run),
-   verdict.json, and for a valid report issue.md + filed.json. Without a
+   report.json (what came in), images/, video.<ext> and frames/ (a screen
+   recording and the frames the model was shown, frames.json), pi.jsonl (the
+   model's whole run), verdict.json, and for a valid report issue.md + filed.json. Without a
    GITHUB_TOKEN it runs DRY: nothing is sent to GitHub, issue.md is written
    all the same. */
 import crypto from 'node:crypto';
@@ -15,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { validateReport, renderIssue, settle, checkIssue } from './report.js';
-import { prepareCode, releaseCode, judge, JUDGE_APIS } from './judge.js';
+import { prepareCode, releaseCode, judge, extractFrames, JUDGE_APIS } from './judge.js';
 import { createRegistry, findUpstream } from './registry.js';
 import { CONFIG_FILE, parseRepoConfig } from '../lib/repo-config.mjs';
 
@@ -123,7 +124,14 @@ async function process1(id) {
     }
     const rc = repoConfigIn(code.dirs.repo);
     const repoConfig = rc.config || null;
-    const ctx = { report, reportDir: dir, code, app, upstream, repoConfig, knownIssues: issues, cfg };
+    /* a screen recording becomes frames once, for both runs */
+    let video = null;
+    if (report.video) {
+      video = await extractFrames({ report, reportDir: dir, cfg });
+      write(dir, 'frames.json', { frames: video.frames, duration: video.duration, error: video.error });
+      if (video.error) console.warn(`${id}: screen recording: ${video.error}`);
+    }
+    const ctx = { report, reportDir: dir, code, app, upstream, repoConfig, knownIssues: issues, cfg, video };
     const first = await judge(ctx);
     let verdict = checkIssue(first.verdict);
     let { meta } = first;
@@ -141,7 +149,8 @@ async function process1(id) {
     console.log(`${id} (${app.id}): ${verdict.verdict}` + (verdict.reason ? ' (' + verdict.reason + ')' : '') + ` in ${meta.seconds}s`);
     if (verdict.verdict === 'valid') {
       const target = verdict.fileIn === 'upstream' && upstream ? upstream.repo : app.repo;
-      const body = renderIssue({ verdict, report, repos: { repo: app.repo, main: app.repo, upstream: upstream && upstream.repo }, shas: code.shas, judgedAt });
+      const body = renderIssue({ verdict, report, repos: { repo: app.repo, main: app.repo, upstream: upstream && upstream.repo }, shas: code.shas, judgedAt,
+                                videoFrames: video ? video.frames.length : null });
       write(dir, 'issue.md', `# ${verdict.issue.title}\n\n_${target}_\n\n${body}`);
       if (DRY) console.log(`${id}: dry run, issue.md written for ${target}, nothing sent to GitHub`);
       else {
@@ -173,7 +182,8 @@ for (const id of fs.readdirSync(reportsDir).sort()) {
 /* ---- the webhook */
 const app = express();
 app.disable('x-powered-by');
-app.use(express.json({ limit: '10mb' }));
+/* a 25 MB screen recording is about 34 MB as base64 */
+app.use(express.json({ limit: '40mb' }));
 const want = Buffer.from(cfg.secret);
 function authorized(req) {
   const got = Buffer.from(String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''));
@@ -182,7 +192,7 @@ function authorized(req) {
 app.get('/health', (_req, res) => res.json({ ok: true, queued: queue.length, busy, dryRun: DRY }));
 app.post('/feedback', async (req, res) => {
   if (!authorized(req)) return res.status(401).json({ error: 'unauthorized' });
-  const { report, images, error } = validateReport(req.body);
+  const { report, images, video, error } = validateReport(req.body);
   if (error) return res.status(400).json({ error });
   /* the app must be one the registry (or the override) knows */
   let app;
@@ -193,6 +203,7 @@ app.post('/feedback', async (req, res) => {
   if (fs.existsSync(dir)) return res.json({ id: report.id, duplicate: true });
   fs.mkdirSync(path.join(dir, 'images'), { recursive: true });
   images.forEach((img, i) => fs.writeFileSync(path.join(dir, 'images', `${i + 1}.${img.ext}`), img.bytes));
+  if (video) fs.writeFileSync(path.join(dir, 'video.' + video.ext), video.bytes);
   write(dir, 'report.json', report);
   queue.push(report.id);
   drain();

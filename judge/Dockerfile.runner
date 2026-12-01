@@ -3,7 +3,9 @@
 # what a READ-ONLY review of an app's source needs: pi, git, ripgrep
 # (pi's grep tool) and fd (pi's find tool; pi is offline here and will not
 # download it). A few hundred MB instead of the agent image's 2 GB of office
-# tooling.
+# tooling. Also ffmpeg: the judge runs it from this image, in a separate
+# container without network, to turn an attached screen recording into the
+# still frames the model looks at (judge.js, extractFrames).
 # Same base digest and the same pi pin as indie-chat's Dockerfile.agent, where
 # this judge started. Bump them together when you bump either.
 #   docker build -f judge/Dockerfile.runner -t indie-feedback-runner judge
@@ -13,7 +15,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     rm -f /etc/apt/apt.conf.d/docker-clean \
  && apt-get update && apt-get install -y --no-install-recommends \
-      git ripgrep fd-find ca-certificates \
+      git ripgrep fd-find ca-certificates ffmpeg \
  && ln -s /usr/bin/fdfind /usr/local/bin/fd
 
 RUN --mount=type=cache,target=/root/.npm \

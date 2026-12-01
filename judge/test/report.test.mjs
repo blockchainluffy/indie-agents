@@ -171,3 +171,50 @@ test('evidence in the upstream tree links to the upstream repo', () => {
   assert.match(body, /https:\/\/github\.com\/o\/indie-chat\/blob\/c{40}\/server\.js#L3/);
   assert.match(body, /filed in o\/indie-chat \(the app is built on it\)/);
 });
+
+/* a screen recording: the bytes must be the kind of file the type says */
+const MP4_BYTES = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypmp42'), Buffer.alloc(16)]);
+const WEBM_BYTES = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(16)]);
+const dataUrl = (type, bytes) => `data:video/${type};base64,` + bytes.toString('base64');
+
+test('a screen recording is accepted and stored by its type', () => {
+  const mov = validateReport({ ...good(), video: dataUrl('quicktime', MP4_BYTES) });
+  assert.equal(mov.error, undefined);
+  assert.deepEqual(mov.video, { ext: 'mov', bytes: MP4_BYTES });
+  assert.deepEqual(mov.report.video, { ext: 'mov', bytes: MP4_BYTES.length });
+  assert.equal('video' in mov.report && typeof mov.report.video.bytes, 'number', 'report.json keeps the size, not the bytes');
+  assert.equal(validateReport({ ...good(), video: dataUrl('mp4', MP4_BYTES) }).video.ext, 'mp4');
+  assert.equal(validateReport({ ...good(), video: dataUrl('webm', WEBM_BYTES) }).video.ext, 'webm');
+  const none = validateReport(good());
+  assert.equal(none.video, null);
+  assert.equal(none.report.video, null);
+});
+
+test('a recording of the wrong kind, a disguised file or one too large is refused', () => {
+  const bad = (video, why) => assert.ok(validateReport({ ...good(), video }).error, why);
+  bad('data:video/avi;base64,AAAA', 'not a type we take');
+  bad(dataUrl('mp4', WEBM_BYTES), 'WebM bytes sent as MP4');
+  bad(dataUrl('webm', MP4_BYTES), 'MP4 bytes sent as WebM');
+  bad(dataUrl('mp4', Buffer.from('#!/bin/sh\necho hi\n')), 'a script sent as MP4');
+  bad(42, 'not a string');
+  bad(dataUrl('mp4', Buffer.concat([MP4_BYTES, Buffer.alloc(25 * 1024 * 1024)])), 'over 25 MB');
+});
+
+test('the prompt lists the frames of a recording in time order, or says it could not be read', () => {
+  const { report } = validateReport(good());
+  const app = { id: 'indie-chat', repo: 'brainbot-com/indie-chat' };
+  const p = buildPrompt({ report, app, commitKnown: true, knownIssues: [], frameNames: ['0000.0s.jpg', '0008.0s.jpg', '0125.6s.jpg'] });
+  assert.match(p, /## Screen recording\n\n3 frames/);
+  assert.match(p, /\/video\/0008\.0s\.jpg \(at 0:08\)\n- \/video\/0125\.6s\.jpg \(at 2:05\)/);
+  assert.match(buildPrompt({ report, app, commitKnown: true, knownIssues: [], videoUnreadable: true }), /could not be read/);
+  assert.match(buildPrompt({ report, app, commitKnown: true, knownIssues: [] }), /## Screen recording\n\n\(none\)/);
+});
+
+test('the issue says whether a screen recording was reviewed', () => {
+  const { report } = validateReport(good());
+  const verdict = { verdict: 'valid', confidence: 0.9, evidence: [], issue: { title: 'T', body: '## Problem\nx' } };
+  const args = { verdict, report, repos: { repo: 'o/a', main: 'o/a' }, shas: { repo: 'a'.repeat(40), main: 'a'.repeat(40) }, judgedAt: 'now' };
+  assert.doesNotMatch(renderIssue(args), /screen recording/);
+  assert.match(renderIssue({ ...args, videoFrames: 12 }), /A screen recording kept on the judge with the report \(12 frame\(s\) shown to the judging model\)/);
+  assert.match(renderIssue({ ...args, videoFrames: 0 }), /could not be read, so it was not reviewed/);
+});
