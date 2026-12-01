@@ -18,12 +18,12 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseRepoConfig, allowedBash } from '../lib/repo-config.mjs';
+import { readRepoConfig, allowedBash } from '../lib/repo-config.mjs';
 import { prove, parseCheck, parsePrecheck, criteriaIds, changes } from './core.mjs';
 
 const HERE = import.meta.dirname;
 const OUT = '.implement';
-const config = parseRepoConfig(fs.readFileSync('.indie-agents.yml', 'utf8')).config;
+const config = readRepoConfig('.').config;
 const issue = JSON.parse(fs.readFileSync(path.join(OUT, 'issue.json'), 'utf8'));
 const fill = (file, vars) => Object.entries(vars).reduce((t, [k, v]) => t.replaceAll(`{{${k}}}`, v), fs.readFileSync(path.join(HERE, file), 'utf8'));
 const MAX_ATTEMPTS = 2;

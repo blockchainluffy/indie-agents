@@ -18,7 +18,7 @@ import express from 'express';
 import { validateReport, renderIssue, settle, checkIssue } from './report.js';
 import { prepareCode, releaseCode, judge, extractFrames, JUDGE_APIS } from './judge.js';
 import { createRegistry, findUpstream } from './registry.js';
-import { CONFIG_FILE, parseRepoConfig } from '../lib/repo-config.mjs';
+import { readRepoConfig } from '../lib/repo-config.mjs';
 
 /* a .env beside the service, when run without docker (compose passes env_file) */
 try { process.loadEnvFile(path.join(import.meta.dirname, '.env')); } catch { /* none */ }
@@ -94,12 +94,6 @@ const registry = createRegistry({
     return res.json();
   },
 });
-/* the app's .indie-agents.yml from a checkout: { config } or { error } */
-function repoConfigIn(dir) {
-  const file = path.join(dir, CONFIG_FILE);
-  if (!fs.existsSync(file)) return { error: 'no ' + CONFIG_FILE };
-  return parseRepoConfig(fs.readFileSync(file, 'utf8'));
-}
 
 /* ---- the queue: one judgement at a time, rebuilt from disk at boot */
 const queue = [];
@@ -122,7 +116,7 @@ async function process1(id) {
       await releaseCode({ mirrors: code.mirrors, workDir });
       code = await prepareCode({ dataDir: cfg.dataDir, app, upstream, token: cfg.token, commit: report.commit, workDir });
     }
-    const rc = repoConfigIn(code.dirs.repo);
+    const rc = readRepoConfig(code.dirs.repo);
     const repoConfig = rc.config || null;
     /* a screen recording becomes frames once, for both runs */
     let video = null;

@@ -30,7 +30,7 @@ services:
     volumes:
       # SAME path inside and out: the runner containers are started on the
       # host's daemon, which resolves their mounts as host paths.
-      - ${DATA_DIR:-/srv/indie-agents}:${DATA_DIR:-/srv/indie-agents}
+      - ${DATA_DIR:-/srv/indie-feedback-loop}:${DATA_DIR:-/srv/indie-feedback-loop}
       # Starts the runner containers. Root-equivalent on this host; the
       # runners themselves never see it.
       - /var/run/docker.sock:/var/run/docker.sock

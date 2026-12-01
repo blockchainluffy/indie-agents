@@ -1,5 +1,5 @@
 {
-  "name": "indie-agents",
+  "name": "indie-feedback-loop",
   "version": "1.0.0",
   "private": true,
   "description": "The feedback judge and the implementation CI for Indie Box apps",

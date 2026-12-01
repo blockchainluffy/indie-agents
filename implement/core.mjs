@@ -94,7 +94,7 @@ export function prove(cwd, config) {
    failure, not a skipped check. Returns { ran, ok, required, steps, reason }. */
 export function runE2E(cwd, config, allSecrets) {
   const e = config.e2e;
-  if (!e) return { ran: false, ok: true, reason: 'no e2e in .indie-agents.yml' };
+  if (!e) return { ran: false, ok: true, reason: 'no e2e in .indie-feedback-loop.yml' };
   const missing = e.secrets.filter(n => !allSecrets[n]);
   if (missing.length) return { ran: false, ok: false, required: e.required, steps: [], reason: 'these secrets are not set in the repository: ' + missing.join(', ') };
   const env = Object.fromEntries(e.secrets.map(n => [n, String(allSecrets[n])]));

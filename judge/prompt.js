@@ -99,7 +99,8 @@ Reason as much as you need, then end your answer with ONE fenced json block:
 
 /* The message: which app, its code and test conventions, the report, where
    the person was, what is already filed. repoConfig is the app's parsed
-   .indie-agents.yml (or null), upstream the app it is built on (or null).
+   .indie-feedback-loop.yml (or null), upstream the app it is built on (or
+   null).
    frameNames: the frames of the screen recording under /video; videoUnreadable:
    a recording came with the report but no frame could be taken from it. */
 export function buildPrompt({ report, app, upstream, repoConfig, commitKnown, knownIssues, imageNames = [], frameNames = [], videoUnreadable = false }) {
@@ -121,7 +122,7 @@ export function buildPrompt({ report, app, upstream, repoConfig, commitKnown, kn
   const testing = repoConfig
     ? `Tests go in /repo/${repoConfig.tests.dir} and run with \`${repoConfig.tests.one}\`.` +
       (repoConfig.tests.example ? ` Example of how this repository tests: /repo/${repoConfig.tests.example}.` : '')
-    : 'The repository has no .indie-agents.yml: look at how its existing tests are written and say where a new one would go.';
+    : 'The repository has no .indie-feedback-loop.yml: look at how its existing tests are written and say where a new one would go.';
   return `# Report ${report.id}
 
 App: ${app.id} (repository ${app.repo})

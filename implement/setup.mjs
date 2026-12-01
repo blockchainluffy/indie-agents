@@ -1,10 +1,9 @@
 /* Workflow step: the app's own setup commands (setup.run), in order, in the
    app's checkout. A failing one stops the run. */
-import fs from 'node:fs';
-import { parseRepoConfig } from '../lib/repo-config.mjs';
+import { readRepoConfig } from '../lib/repo-config.mjs';
 import { sh } from './core.mjs';
 
-const { config } = parseRepoConfig(fs.readFileSync('.indie-agents.yml', 'utf8'));
+const { config } = readRepoConfig('.');
 for (const cmd of config.setup.run) {
   console.log('$ ' + cmd);
   const r = sh(cmd, { cwd: '.', timeoutMs: 20 * 60 * 1000 });

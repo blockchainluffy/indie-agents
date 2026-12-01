@@ -1,8 +1,8 @@
 # Copy to .github/workflows/implement.yml in an app repo. Labelling an issue
 # `implement-agent` then runs the implementation agent on it. The repo also
-# needs a .indie-agents.yml (contract/indie-agents.yml) and the secret
+# needs a .indie-feedback-loop.yml (contract/indie-feedback-loop.yml) and the secret
 # CLAUDE_CODE_OAUTH_TOKEN. Only people who can label issues can start it.
-# indie-agents is pinned by commit: to take a newer version, change the hash.
+# indie-feedback-loop is pinned by commit: to take a newer version, change the hash.
 name: Implement issue
 
 on:
@@ -23,7 +23,7 @@ jobs:
       group: implement-${{ github.event.issue.number }}
       cancel-in-progress: true
     steps:
-      - uses: blockchainluffy/indie-agents/.github/actions/implement@COMMIT
+      - uses: blockchainluffy/indie-feedback-loop/.github/actions/implement@COMMIT
         with:
           issue: ${{ github.event.issue.number }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
