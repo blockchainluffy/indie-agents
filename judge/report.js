@@ -4,6 +4,7 @@
    the model's answer, what a valid issue must contain
    (contract/issue-format.md), and how it becomes a GitHub issue. */
 import { APP_ID } from './registry.js';
+import { jsonBlock } from '../lib/json-block.mjs';
 
 export const TEXT_MAX = 5000;
 export const IMAGES_MAX = 3;
@@ -102,26 +103,11 @@ export function lastTurn(jsonl) {
   return { text, stopReason: last.stopReason || null, error: last.errorMessage || null };
 }
 
-/* The verdict is the LAST ```json block of the answer. Anything the model
-   wrote around it is ignored; anything missing or of the wrong kind makes
-   the whole verdict an error rather than a guess.
-   A string inside the json may itself contain ``` (the model quotes a
-   Markdown fence it read in the code, such as ```xlsx), so the block does not
-   simply end at the next ```: each following ``` is tried in turn, and the
-   first text that parses as json is the block. */
-export function jsonBlock(text) {
-  const s = String(text || '');
-  const open = /```json[ \t]*\r?\n/g;
-  let start = -1;
-  for (let m; (m = open.exec(s));) start = m.index + m[0].length;
-  if (start < 0) return { error: 'no ```json block in the answer' };
-  let firstError = null;
-  for (let end = s.indexOf('```', start); end >= 0; end = s.indexOf('```', end + 3)) {
-    try { return { value: JSON.parse(s.slice(start, end)) }; }
-    catch (e) { if (!firstError) firstError = e.message; }
-  }
-  return { error: 'the json block does not parse: ' + (firstError || 'it is not closed with ```') };
-}
+/* The verdict is the LAST ```json block of the answer (jsonBlock, shared
+   with the implementation agent: a ``` inside a json string does not end
+   it). Anything the model wrote around it is ignored; anything missing or of
+   the wrong kind makes the whole verdict an error rather than a guess. */
+export { jsonBlock };
 export function parseVerdict(text) {
   const block = jsonBlock(text);
   if (block.error) return { error: block.error };

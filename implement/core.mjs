@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isProtected } from '../lib/repo-config.mjs';
+import { jsonBlock } from '../lib/json-block.mjs';
 
 const TAIL = 3000;
 /* the environment commands run with: everything but the credentials, and
@@ -113,9 +114,9 @@ export function runE2E(cwd, config, allSecrets) {
    verified only when it says so, says the test reproduces the problem, and
    every criterion it lists is met. */
 export function parseCheck(text) {
-  const blocks = [...String(text || '').matchAll(/```json\s*\n([\s\S]*?)```/g)];
-  if (!blocks.length) return { verified: false, reasons: ['the check gave no json verdict'] };
-  let v; try { v = JSON.parse(blocks[blocks.length - 1][1]); } catch { return { verified: false, reasons: ['the check verdict does not parse'] }; }
+  const block = jsonBlock(text);
+  if (block.error) return { verified: false, reasons: [/no ```json/.test(block.error) ? 'the check gave no json verdict' : 'the check verdict does not parse'] };
+  const v = block.value || {};
   const criteria = Array.isArray(v.criteria) ? v.criteria.filter(c => c && typeof c.id === 'string').map(c => ({ id: c.id, met: c.met === true, why: String(c.why || '').slice(0, 500) })) : [];
   const reasons = Array.isArray(v.reasons) ? v.reasons.filter(r => typeof r === 'string').map(r => r.slice(0, 500)) : [];
   const verified = v.verified === true && v.testReproducesProblem === true && criteria.length > 0 && criteria.every(c => c.met);
@@ -125,9 +126,9 @@ export function parseCheck(text) {
 /* The check before implementing: the LAST ```json block. It proceeds only on
    an explicit yes to all three questions; no answer is a no. */
 export function parsePrecheck(text) {
-  const blocks = [...String(text || '').matchAll(/```json\s*\n([\s\S]*?)```/g)];
-  if (!blocks.length) return { proceed: false, reasons: ['the check before implementing gave no json verdict'] };
-  let v; try { v = JSON.parse(blocks[blocks.length - 1][1]); } catch { return { proceed: false, reasons: ['the check before implementing does not parse'] }; }
+  const block = jsonBlock(text);
+  if (block.error) return { proceed: false, reasons: [/no ```json/.test(block.error) ? 'the check before implementing gave no json verdict' : 'the check before implementing does not parse'] };
+  const v = block.value || {};
   const flags = { stillPresent: v.stillPresent === true, actionable: v.actionable === true, safe: v.safe === true };
   return {
     proceed: v.proceed === true && flags.stillPresent && flags.actionable && flags.safe, ...flags,
