@@ -2,23 +2,29 @@
    (an app's FEEDBACK_WEBHOOK_URL points here), finds the app's repository in
    the Indie Box registry, judges each report against that app's source with a
    model of the operator's choosing, and files a GitHub issue for the ones
-   that are real, written so the implementation workflow can reproduce and
-   prove a fix. It never fixes anything.
+   that should be filed: bugs (written so the implementation workflow can
+   reproduce and prove a fix) and feature requests in the app's repository,
+   general feedback in a shared feedback repository (FEEDBACK_REPO). With
+   PROJECT_OWNER and PROJECT_NUMBER, each filed issue is also added to that
+   GitHub Project with Status "New"; after that the judge does not touch it.
+   It never fixes anything.
 
    Everything it learns is kept per report under DATA_DIR/reports/<id>/:
    report.json (what came in), images/, video.<ext> and frames/ (a screen
    recording and the frames the model was shown, frames.json), pi.jsonl (the
-   model's whole run), verdict.json, and for a valid report issue.md + filed.json. Without a
+   model's whole run), verdict.json, and for a valid report issue.md + filed.json
+   (where it was filed, and whether the board card was added). Without a
    GITHUB_TOKEN it runs DRY: nothing is sent to GitHub, issue.md is written
    all the same. */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import { validateReport, renderIssue, settle, checkIssue } from './report.js';
+import { validateReport, renderIssue, settle, checkIssue, filing } from './report.js';
 import { prepareCode, releaseCode, judge, extractFrames, JUDGE_APIS } from './judge.js';
 import { createRegistry, findUpstream } from './registry.js';
 import { readRepoConfig } from '../lib/repo-config.mjs';
+import { createBoard } from '../lib/project.mjs';
 
 /* a .env beside the service, when run without docker (compose passes env_file) */
 try { process.loadEnvFile(path.join(import.meta.dirname, '.env')); } catch { /* none */ }
@@ -47,6 +53,12 @@ const cfg = {
   minConfidence: env.JUDGE_MIN_CONFIDENCE ? Number(env.JUDGE_MIN_CONFIDENCE) : 0.7,
   confirmConfidence: env.JUDGE_CONFIRM_CONFIDENCE ? Number(env.JUDGE_CONFIRM_CONFIDENCE) : 0.5,
   confirm: env.JUDGE_CONFIRM !== '0',
+  /* general feedback is filed here (owner/name), not in the app's repo */
+  feedbackRepo: String(env.FEEDBACK_REPO || '').trim(),
+  /* the tracking board: a GitHub Project owned by this account or
+     organisation, by its number; the token needs the project scope */
+  projectOwner: String(env.PROJECT_OWNER || '').trim(),
+  projectNumber: String(env.PROJECT_NUMBER || '').trim(),
 };
 
 const missing = ['secret', 'url', 'model'].filter(k => !cfg[k]);
@@ -57,9 +69,18 @@ if (missing.length) {
 for (const k of ['minConfidence', 'confirmConfidence']) if (!(cfg[k] >= 0 && cfg[k] <= 1)) { console.error('feedback-judge: JUDGE_MIN_CONFIDENCE and JUDGE_CONFIRM_CONFIDENCE must be between 0 and 1'); process.exit(1); }
 if (!JUDGE_APIS.includes(cfg.api)) { console.error('feedback-judge: JUDGE_API must be ' + JUDGE_APIS.join(' or ')); process.exit(1); }
 if (!/^[\w.-]+\/[\w.-]+$/.test(cfg.registryRepo)) { console.error('feedback-judge: REGISTRY_REPO must be owner/name'); process.exit(1); }
+if (cfg.feedbackRepo && !/^[\w.-]+\/[\w.-]+$/.test(cfg.feedbackRepo)) { console.error('feedback-judge: FEEDBACK_REPO must be owner/name'); process.exit(1); }
+if (!cfg.projectOwner !== !cfg.projectNumber) { console.error('feedback-judge: set both PROJECT_OWNER and PROJECT_NUMBER, or neither'); process.exit(1); }
 const reportsDir = path.join(cfg.dataDir, 'reports');
 fs.mkdirSync(reportsDir, { recursive: true });
 const DRY = !cfg.token;
+/* the board, when configured and not in a dry run; a bad setting stops the
+   start, a failing call later only gives a warning */
+let board = null;
+if (cfg.projectOwner && !DRY) {
+  try { board = createBoard({ token: cfg.token, owner: cfg.projectOwner, number: cfg.projectNumber }); }
+  catch (e) { console.error('feedback-judge: PROJECT_OWNER / PROJECT_NUMBER: ' + e.message); process.exit(1); }
+}
 
 /* ---- GitHub, called by the service only (pi never holds the token) */
 async function gh(method, url, body) {
@@ -129,9 +150,11 @@ async function process1(id) {
     const first = await judge(ctx);
     let verdict = checkIssue(first.verdict);
     let { meta } = first;
-    /* a valid verdict files an issue, so it gets a second, independent run */
+    /* a valid bug or feature request files an issue that claims something
+       about the code, so it gets a second, independent run; feedback claims
+       nothing about the code and is filed after one */
     let second = null;
-    if (verdict.verdict === 'valid' && verdict.confidence >= cfg.minConfidence && cfg.confirm) {
+    if (verdict.verdict === 'valid' && verdict.type !== 'feedback' && verdict.confidence >= cfg.minConfidence && cfg.confirm) {
       second = await judge({ ...ctx, pass: 2 });
       write(dir, 'verdict.2.json', { ...second.verdict, ...second.meta });
       meta = { ...meta, seconds: meta.seconds + second.meta.seconds, confirmedBy: second.verdict.verdict };
@@ -140,17 +163,26 @@ async function process1(id) {
     const judgedAt = new Date().toISOString();
     write(dir, 'verdict.json', { ...verdict, ...meta, app: app.id, repo: app.repo, upstream: upstream ? upstream.repo : null,
                                  repoConfig: rc.error || 'ok', judgedAt, dryRun: DRY });
-    console.log(`${id} (${app.id}): ${verdict.verdict}` + (verdict.reason ? ' (' + verdict.reason + ')' : '') + ` in ${meta.seconds}s`);
+    console.log(`${id} (${app.id}): ${verdict.type ? verdict.type + ' ' : ''}${verdict.verdict}` + (verdict.reason ? ' (' + verdict.reason + ')' : '') + ` in ${meta.seconds}s`);
     if (verdict.verdict === 'valid') {
-      const target = verdict.fileIn === 'upstream' && upstream ? upstream.repo : app.repo;
+      const target = filing({ verdict, appRepo: app.repo, upstreamRepo: upstream && upstream.repo, feedbackRepo: cfg.feedbackRepo, label: cfg.label });
       const body = renderIssue({ verdict, report, repos: { repo: app.repo, main: app.repo, upstream: upstream && upstream.repo }, shas: code.shas, judgedAt,
                                 videoFrames: video ? video.frames.length : null });
-      write(dir, 'issue.md', `# ${verdict.issue.title}\n\n_${target}_\n\n${body}`);
-      if (DRY) console.log(`${id}: dry run, issue.md written for ${target}, nothing sent to GitHub`);
+      write(dir, 'issue.md', `# ${target.title}\n\n_${target.repo || 'not filed: FEEDBACK_REPO is not set'}_ (${target.labels.join(', ')})\n\n${body}`);
+      if (!target.repo) console.log(`${id}: feedback kept on the judge, FEEDBACK_REPO is not set`);
+      else if (DRY) console.log(`${id}: dry run, issue.md written for ${target.repo}, nothing sent to GitHub`);
       else {
-        const made = await gh('POST', `/repos/${target}/issues`, { title: verdict.issue.title, body, labels: [cfg.label] });
-        write(dir, 'filed.json', { repo: target, number: made.number, url: made.html_url });
-        console.log(`${id}: filed ${target}#${made.number} ${made.html_url}`);
+        const made = await gh('POST', `/repos/${target.repo}/issues`, { title: target.title, body, labels: target.labels });
+        const filed = { repo: target.repo, number: made.number, url: made.html_url };
+        write(dir, 'filed.json', filed);
+        console.log(`${id}: filed ${target.repo}#${made.number} ${made.html_url}`);
+        /* the card on the board; the issue is the record, so a failure here
+           is only written down */
+        if (board) {
+          try { filed.board = { ok: true, item: await board.setStatus(made.node_id, 'New') }; }
+          catch (e) { filed.board = { ok: false, error: e.message }; console.warn(`${id}: board: ${e.message}`); }
+          write(dir, 'filed.json', filed);
+        }
       }
     }
   } catch (e) {
@@ -208,7 +240,9 @@ app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: e
 app.listen(cfg.port, () => {
   console.log(`feedback-judge on :${cfg.port}, model ${cfg.model} at ${cfg.url}, apps from ` +
     (cfg.registryFile || `${cfg.registryRepo}/${cfg.registryPath}`) + (cfg.overrideFile ? ` + ${cfg.overrideFile}` : '') +
-    (DRY ? ' (DRY RUN: no GITHUB_TOKEN)' : ''));
+    (DRY ? ' (DRY RUN: no GITHUB_TOKEN)' : '') +
+    `; feedback to ${cfg.feedbackRepo || '(not filed, no FEEDBACK_REPO)'}` +
+    (board ? `; board ${cfg.projectOwner} #${cfg.projectNumber}` : '; no board'));
   if (queue.length) console.log(`resuming ${queue.length} report(s) without a verdict`);
   drain();
 });

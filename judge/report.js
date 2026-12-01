@@ -9,7 +9,17 @@ export const TEXT_MAX = 5000;
 export const IMAGES_MAX = 3;
 export const IMAGE_BYTES = 2 * 1024 * 1024;
 export const CONTEXT_KEYS = ['view', 'agentName', 'appName', 'appTemplate', 'workspace', 'lang', 'theme', 'userAgent', 'viewport', 'path'];
-export const VERDICTS = ['valid', 'invalid', 'unclear', 'duplicate', 'fixed_on_main'];
+export const VERDICTS = ['valid', 'invalid', 'unclear', 'duplicate', 'fixed_on_main', 'exists'];
+/* What a report is about, decided by the judging model from the text (the
+   form has no choice). Each type allows only some verdicts: a feature
+   request cannot be "fixed on main", feedback is not checked against the
+   code at all. A verdict without a type is a bug (older answers). */
+export const TYPES = ['bug', 'feature', 'feedback'];
+export const TYPE_VERDICTS = {
+  bug: ['valid', 'invalid', 'unclear', 'duplicate', 'fixed_on_main'],
+  feature: ['valid', 'invalid', 'unclear', 'duplicate', 'exists'],
+  feedback: ['valid', 'invalid'],
+};
 /* One optional screen recording per report: its data URL type and the file
    extension it is stored under. */
 export const VIDEO_BYTES = 25 * 1024 * 1024;
@@ -94,15 +104,36 @@ export function lastTurn(jsonl) {
 
 /* The verdict is the LAST ```json block of the answer. Anything the model
    wrote around it is ignored; anything missing or of the wrong kind makes
-   the whole verdict an error rather than a guess. */
+   the whole verdict an error rather than a guess.
+   A string inside the json may itself contain ``` (the model quotes a
+   Markdown fence it read in the code, such as ```xlsx), so the block does not
+   simply end at the next ```: each following ``` is tried in turn, and the
+   first text that parses as json is the block. */
+export function jsonBlock(text) {
+  const s = String(text || '');
+  const open = /```json[ \t]*\r?\n/g;
+  let start = -1;
+  for (let m; (m = open.exec(s));) start = m.index + m[0].length;
+  if (start < 0) return { error: 'no ```json block in the answer' };
+  let firstError = null;
+  for (let end = s.indexOf('```', start); end >= 0; end = s.indexOf('```', end + 3)) {
+    try { return { value: JSON.parse(s.slice(start, end)) }; }
+    catch (e) { if (!firstError) firstError = e.message; }
+  }
+  return { error: 'the json block does not parse: ' + (firstError || 'it is not closed with ```') };
+}
 export function parseVerdict(text) {
-  const blocks = [...String(text || '').matchAll(/```json\s*\n([\s\S]*?)```/g)];
-  if (!blocks.length) return { error: 'no ```json block in the answer' };
-  let v; try { v = JSON.parse(blocks[blocks.length - 1][1]); } catch (e) { return { error: 'the json block does not parse: ' + e.message }; }
+  const block = jsonBlock(text);
+  if (block.error) return { error: block.error };
+  const v = block.value;
   if (!v || typeof v !== 'object') return { error: 'the verdict is not an object' };
   if (!VERDICTS.includes(v.verdict)) return { error: 'unknown verdict "' + String(v.verdict).slice(0, 40) + '"' };
+  const type = v.type == null ? 'bug' : v.type;
+  if (!TYPES.includes(type)) return { error: 'unknown type "' + String(type).slice(0, 40) + '"' };
+  if (!TYPE_VERDICTS[type].includes(v.verdict)) return { error: `the verdict "${v.verdict}" does not apply to a ${type}` };
   const confidence = Number(v.confidence);
   const out = {
+    type,
     verdict: v.verdict,
     confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(1, confidence)) : null,
     summary: typeof v.summary === 'string' ? v.summary.slice(0, 2000) : '',
@@ -121,23 +152,32 @@ export function parseVerdict(text) {
     if (typeof i.title !== 'string' || !i.title.trim()) return { error: 'a valid verdict needs issue.title' };
     if (typeof i.body !== 'string' || !i.body.trim()) return { error: 'a valid verdict needs issue.body' };
     out.issue = { title: i.title.trim().slice(0, 200), body: i.body.slice(0, 20000) };
-    /* which repo the cause lives in, when the app is built on another one */
-    out.fileIn = v.fileIn === 'upstream' ? 'upstream' : 'app';
+    /* which repo the cause lives in, when the app is built on another one;
+       feedback always goes to the feedback repository instead */
+    out.fileIn = type !== 'feedback' && v.fileIn === 'upstream' ? 'upstream' : 'app';
   }
   return { verdict: out };
 }
 
-/* What a valid issue must contain (contract/issue-format.md): the
-   implementation workflow turns "## Reproduction test" into a failing test and
-   checks the fix against each ACn, so an issue without them cannot be
-   implemented and proven. Returns null when it is fine, else what is wrong. */
+/* What a valid issue must contain (contract/issue-format.md), by type. A
+   bug's "## Reproduction test" becomes a failing test and each ACn is checked
+   against the fix, so a bug issue without them cannot be implemented and
+   proven. A feature request has acceptance criteria too, but nothing to
+   reproduce. Feedback only has to be readable. issueProblems returns null
+   when the body is fine, else what is wrong. */
 export const ISSUE_SECTIONS = ['Problem', 'Steps to reproduce', 'Expected / Actual', 'Cause', 'Acceptance criteria', 'Reproduction test', 'Scope'];
+export const TYPE_SECTIONS = {
+  bug: ISSUE_SECTIONS,
+  feature: ['Need', 'Current behaviour', 'Proposal', 'Acceptance criteria', 'Scope'],
+  feedback: ['Summary', 'What they said', 'Where they were'],
+};
 export const MAX_CRITERIA = 5;
-export function issueProblems(body) {
+export function issueProblems(body, type = 'bug') {
   const text = String(body || '');
   const heads = [...text.matchAll(/^##\s+(.+?)\s*$/gm)].map(m => m[1].toLowerCase());
-  const missing = ISSUE_SECTIONS.filter(s => !heads.includes(s.toLowerCase()));
+  const missing = (TYPE_SECTIONS[type] || ISSUE_SECTIONS).filter(s => !heads.includes(s.toLowerCase()));
   if (missing.length) return 'the issue lacks ' + missing.map(s => '"## ' + s + '"').join(', ');
+  if (type === 'feedback') return null;
   const section = name => {
     const m = new RegExp('^##\\s+' + name.replace(/[/]/g, '\\/') + '\\s*$([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))', 'mi').exec(text);
     return m ? m[1] : '';
@@ -146,6 +186,10 @@ export function issueProblems(body) {
   const distinct = new Set(criteria);
   if (!distinct.size) return 'the acceptance criteria are not numbered AC1, AC2, ...';
   if (distinct.size > MAX_CRITERIA) return `more than ${MAX_CRITERIA} acceptance criteria`;
+  if (type === 'feature') {
+    if (/^```(?!text|console)/m.test(section('Proposal')) || /^```(?!text|console)/m.test(section('Scope'))) return 'the issue contains code in Proposal or Scope (no implementation code in an issue)';
+    return null;
+  }
   if (section('Reproduction test').trim().length < 40) return 'the reproduction test section is empty or too short to follow';
   if (/^```/m.test(section('Cause')) || /^```(?!text|console)/m.test(section('Scope'))) return 'the issue contains code in Cause or Scope (no fix code in an issue)';
   return null;
@@ -154,8 +198,26 @@ export function issueProblems(body) {
    the reason, the same way an unconfirmed one is (settle below). */
 export function checkIssue(v) {
   if (v.verdict !== 'valid') return v;
-  const problem = issueProblems(v.issue && v.issue.body);
+  const problem = issueProblems(v.issue && v.issue.body, v.type || 'bug');
   return problem ? { ...v, verdict: 'unclear', reason: 'the issue was not in the required format: ' + problem, unconfirmed: 'valid' } : v;
+}
+
+/* Where a valid verdict is filed, under which title and labels. Bugs and
+   features go to the app's repository (or the one it is built on, when the
+   cause is there); feedback goes to the shared feedback repository, with the
+   app's repository name in front of the title so a reader sees which app it
+   is about. Returns { repo: null } for feedback when no feedback repository
+   is set: it is then kept on the judge. */
+export function filing({ verdict, appRepo, upstreamRepo = null, feedbackRepo = null, label = 'validated-feedback' }) {
+  const type = verdict.type || 'bug';
+  const labels = [label, type];
+  if (type === 'feedback') {
+    const prefix = '[' + appRepo.split('/').pop() + ']';
+    const title = verdict.issue.title.startsWith(prefix) ? verdict.issue.title : `${prefix} ${verdict.issue.title}`;
+    return { repo: feedbackRepo || null, title: title.slice(0, 256), labels };
+  }
+  const repo = verdict.fileIn === 'upstream' && upstreamRepo ? upstreamRepo : appRepo;
+  return { repo, title: verdict.issue.title, labels };
 }
 
 /* Whether a valid verdict may be filed. One run of the same model can call a
@@ -202,18 +264,18 @@ export function renderIssue({ verdict, report, repos, shas, judgedAt, videoFrame
     return `- [\`${tree === 'upstream' ? repos.upstream + ': ' : ''}${path}${e.line ? ':' + e.line : ''}\`](https://github.com/${repos[tree]}/blob/${shas[tree]}/${path}${at})` +
       (tree === 'main' ? ' (main)' : '') + (e.note ? ': ' + quietMentions(e.note) : '');
   };
+  /* feedback is not judged against the code, so it has no evidence */
+  const evidence = (verdict.type || 'bug') === 'feedback' ? [] :
+    ['## Evidence', '', ...(verdict.evidence.length ? verdict.evidence.map(link) : ['_None given._']), ''];
   const lines = [
     quietMentions(verdict.issue.body.trim()),
     '',
-    '## Evidence',
-    '',
-    ...(verdict.evidence.length ? verdict.evidence.map(link) : ['_None given._']),
-    '',
+    ...evidence,
     '---',
     '',
     '<details><summary>Feedback report</summary>',
     '',
-    `- App: \`${report.app}\`` + (verdict.fileIn === 'upstream' && repos.upstream ? `, filed in ${repos.upstream} (the app is built on it)` : ''),
+    `- App: \`${report.app}\` ([${repos.repo}](https://github.com/${repos.repo}))` + (verdict.fileIn === 'upstream' && repos.upstream ? `, filed in ${repos.upstream} (the app is built on it)` : ''),
     `- Report: \`${report.id}\`, sent ${report.sentAt}`,
     `- Deployment: ${report.deployment}, commit \`${report.commit}\``,
     `- Reported by: ${report.sender.email} (${report.sender.role})`,

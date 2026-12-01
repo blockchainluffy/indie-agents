@@ -36,6 +36,32 @@ inputs:
       the end-to-end step, never where the model runs.
     required: false
     default: "{}"
+  # The tracking board (optional). Without project-owner and project-number
+  # nothing is moved. The Actions GITHUB_TOKEN cannot change projects, so a
+  # second credential is needed: project-token (a token with the project
+  # scope), or board-app-id + board-app-key (a GitHub App with Projects read
+  # and write, which gets a fresh one-hour token for each status step).
+  # Pass them from an environment that only the default branch may use.
+  project-owner:
+    description: The account or organisation that owns the board (GitHub Project)
+    required: false
+    default: ""
+  project-number:
+    description: The board's project number (from its URL)
+    required: false
+    default: ""
+  project-token:
+    description: A token that can change the board (classic, project scope); or use the App inputs
+    required: false
+    default: ""
+  board-app-id:
+    description: The board's GitHub App ID (with board-app-key, instead of project-token)
+    required: false
+    default: ""
+  board-app-key:
+    description: The board's GitHub App private key (pass a secret)
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -56,6 +82,30 @@ runs:
         node-version: "22"
     - shell: bash
       run: npm ci --prefix "$SRC" --omit=dev --no-audit --no-fund
+
+    # the card goes to "In Progress"; a failure here is only a warning
+    - name: Board token (start)
+      id: board-token-start
+      if: inputs.project-owner != '' && inputs.board-app-id != ''
+      continue-on-error: true
+      uses: actions/create-github-app-token@v2
+      with:
+        app-id: ${{ inputs.board-app-id }}
+        private-key: ${{ inputs.board-app-key }}
+        owner: ${{ github.repository_owner }}
+        repositories: ${{ github.event.repository.name }}
+        permission-organization-projects: write
+        permission-issues: read
+    - name: "Board: In Progress"
+      if: inputs.project-owner != '' && inputs.project-number != ''
+      continue-on-error: true
+      shell: bash
+      env:
+        PROJECT_OWNER: ${{ inputs.project-owner }}
+        PROJECT_NUMBER: ${{ inputs.project-number }}
+        BOARD_TOKEN: ${{ steps.board-token-start.outputs.token || inputs.project-token }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: node "$SRC/implement/board.mjs" start
 
     - name: Read .indie-feedback-loop.yml
       id: config
@@ -141,6 +191,7 @@ runs:
       run: node "$SRC/implement/report.mjs"
 
     - name: Open the draft pull request
+      id: pr
       if: steps.report.outputs.status == 'proven'
       shell: bash
       env:
@@ -179,3 +230,30 @@ runs:
       run: |
         printf 'The implementation agent stopped with an error before it could finish. See the [run](%s).\n' "$RUN_URL" > .implement/failed.md
         gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body-file .implement/failed.md
+
+    # the card goes to "In Review" when the pull request was opened, otherwise
+    # "Blocked"; it runs after a failure too. A new token, because a run can
+    # outlast the first one (an hour).
+    - name: Board token (end)
+      id: board-token-end
+      if: always() && inputs.project-owner != '' && inputs.board-app-id != ''
+      continue-on-error: true
+      uses: actions/create-github-app-token@v2
+      with:
+        app-id: ${{ inputs.board-app-id }}
+        private-key: ${{ inputs.board-app-key }}
+        owner: ${{ github.repository_owner }}
+        repositories: ${{ github.event.repository.name }}
+        permission-organization-projects: write
+        permission-issues: read
+    - name: "Board: In Review or Blocked"
+      if: always() && inputs.project-owner != '' && inputs.project-number != ''
+      continue-on-error: true
+      shell: bash
+      env:
+        PROJECT_OWNER: ${{ inputs.project-owner }}
+        PROJECT_NUMBER: ${{ inputs.project-number }}
+        BOARD_TOKEN: ${{ steps.board-token-end.outputs.token || inputs.project-token }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_OUTCOME: ${{ steps.pr.outcome }}
+      run: node "$SRC/implement/board.mjs" end
