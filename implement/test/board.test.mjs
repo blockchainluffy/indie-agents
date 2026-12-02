@@ -19,7 +19,7 @@ function fakeGitHub() {
   };
   return { seen, fetchImpl };
 }
-const ENV = { PROJECT_OWNER: 'blockchainluffy', PROJECT_NUMBER: '1', BOARD_TOKEN: 'board-token', GH_TOKEN: 'job-token', ISSUE: '17', GITHUB_REPOSITORY: 'blockchainluffy/indie-chat' };
+const ENV = { PROJECT_OWNER: 'brainbot-com', PROJECT_NUMBER: '1', BOARD_TOKEN: 'board-token', GH_TOKEN: 'job-token', ISSUE: '17', GITHUB_REPOSITORY: 'brainbot-com/indie-chat' };
 
 test('the run ends In Review only when the pull request step passed, otherwise Blocked', () => {
   assert.equal(endStatus('success'), 'In Review');

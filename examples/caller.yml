@@ -30,7 +30,7 @@ jobs:
       cancel-in-progress: true
     environment: feedback-board
     steps:
-      - uses: blockchainluffy/indie-feedback-loop/.github/actions/implement@COMMIT
+      - uses: brainbot-com/indie-feedback-loop/.github/actions/implement@COMMIT
         with:
           issue: ${{ github.event.issue.number }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
