@@ -252,24 +252,24 @@ test('feature and feedback issues have their own sections, and only bugs need a 
 
 test('bugs and features are filed in the app repository, feedback in the feedback repository with the app in the title', () => {
   const v = (type, extra = {}) => ({ type, verdict: 'valid', fileIn: 'app', issue: { title: 'The new sidebar is much easier to use' }, ...extra });
-  const where = (verdict, more = {}) => filing({ verdict, appRepo: 'blockchainluffy/indie-chat', feedbackRepo: 'blockchainluffy/indie-apps-feedback', ...more });
-  assert.deepEqual(where(v('bug')), { repo: 'blockchainluffy/indie-chat', title: 'The new sidebar is much easier to use', labels: ['validated-feedback', 'bug'] });
+  const where = (verdict, more = {}) => filing({ verdict, appRepo: 'brainbot-com/indie-chat', feedbackRepo: 'brainbot-com/indie-apps-feedback', ...more });
+  assert.deepEqual(where(v('bug')), { repo: 'brainbot-com/indie-chat', title: 'The new sidebar is much easier to use', labels: ['validated-feedback', 'bug'] });
   assert.deepEqual(where(v('feature')).labels, ['validated-feedback', 'feature']);
   assert.equal(where(v('bug', { fileIn: 'upstream' }), { upstreamRepo: 'brainbot-com/indie-chat' }).repo, 'brainbot-com/indie-chat');
   const fb = where(v('feedback'));
-  assert.equal(fb.repo, 'blockchainluffy/indie-apps-feedback');
+  assert.equal(fb.repo, 'brainbot-com/indie-apps-feedback');
   assert.equal(fb.title, '[indie-chat] The new sidebar is much easier to use');
   assert.deepEqual(fb.labels, ['validated-feedback', 'feedback']);
   assert.equal(where(v('feedback', { issue: { title: '[indie-chat] Nice' } })).title, '[indie-chat] Nice', 'no second prefix');
-  assert.equal(filing({ verdict: v('feedback'), appRepo: 'blockchainluffy/indie-chat' }).repo, null, 'without a feedback repository it is not filed');
+  assert.equal(filing({ verdict: v('feedback'), appRepo: 'brainbot-com/indie-chat' }).repo, null, 'without a feedback repository it is not filed');
 });
 
 test('a feedback issue has no evidence section, and every issue links the app repository', () => {
   const { report } = validateReport(good());
-  const args = { report, repos: { repo: 'blockchainluffy/indie-chat', main: 'blockchainluffy/indie-chat' }, shas: { repo: 'a'.repeat(40), main: 'a'.repeat(40) }, judgedAt: 'now' };
+  const args = { report, repos: { repo: 'brainbot-com/indie-chat', main: 'brainbot-com/indie-chat' }, shas: { repo: 'a'.repeat(40), main: 'a'.repeat(40) }, judgedAt: 'now' };
   const feedback = renderIssue({ ...args, verdict: { type: 'feedback', verdict: 'valid', evidence: [], issue: { title: 'T', body: FEEDBACK } } });
   assert.doesNotMatch(feedback, /## Evidence/);
-  assert.match(feedback, /App: `indie-chat` \(\[blockchainluffy\/indie-chat\]\(https:\/\/github\.com\/blockchainluffy\/indie-chat\)\)/);
+  assert.match(feedback, /App: `indie-chat` \(\[brainbot-com\/indie-chat\]\(https:\/\/github\.com\/brainbot-com\/indie-chat\)\)/);
   assert.match(feedback, /Reported by: koch@brainbot\.com \(member\)/);
   const bug = renderIssue({ ...args, verdict: { type: 'bug', verdict: 'valid', evidence: [], issue: { title: 'T', body: ISSUE } } });
   assert.match(bug, /## Evidence\n\n_None given\._/);

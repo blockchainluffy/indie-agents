@@ -417,7 +417,7 @@ jobs:
       group: implement-${{ github.event.issue.number }}
       cancel-in-progress: true
     steps:
-      - uses: blockchainluffy/indie-feedback-loop/.github/actions/implement@<full commit hash>
+      - uses: brainbot-com/indie-feedback-loop/.github/actions/implement@<full commit hash>
         with:
           issue: ${{ github.event.issue.number }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

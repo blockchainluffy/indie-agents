@@ -118,7 +118,7 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
         WHY: ${{ steps.config.outputs.error }}
       run: |
-        printf 'The implementation agent needs a valid `.indie-feedback-loop.yml` in this repository (%s). The format is described in https://github.com/blockchainluffy/indie-feedback-loop/blob/main/contract/indie-feedback-loop.yml\n' "$WHY" > .implement/comment.md
+        printf 'The implementation agent needs a valid `.indie-feedback-loop.yml` in this repository (%s). The format is described in https://github.com/brainbot-com/indie-feedback-loop/blob/main/contract/indie-feedback-loop.yml\n' "$WHY" > .implement/comment.md
         gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body-file .implement/comment.md
         exit 1
 
