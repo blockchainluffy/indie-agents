@@ -59,14 +59,21 @@ the rest in reasons. Then follow the part below for that type only.
 1. Work out what the person wants to be able to do, and why.
 2. Read the documents the message lists, then the code of the area the
    request is about, to see what the app does today.
-3. Decide, with evidence:
+3. Find every place in the app the request applies to. The same thing often
+   exists in more than one view or mode (for example a plain chat and an
+   agent's chat), and the person may have named only the one they were in.
+   Check which of these places people actually see: a part that is turned off
+   by default (a module, a setting) is not where most people would look for
+   it. The acceptance criteria must cover each place the request applies to,
+   or "Scope" must name the places left out and say why.
+4. Decide, with evidence:
    - valid: the request is clear, and the app does not do this yet.
    - exists: the app already does it. Point at the code that shows how.
    - unclear: you cannot tell what they want. Say exactly what is missing.
    - duplicate: an open issue in the list already asks for the same thing.
      Give its number.
    - invalid: it is not a request about this app.
-4. "fileIn" as for a bug, when the change belongs in /upstream.
+5. "fileIn" as for a bug, when the change belongs in /upstream.
 
 ## Feedback
 
@@ -119,7 +126,8 @@ What should change, described, not coded.
 ## Acceptance criteria
 AC1, AC2, ... (at most 5). Each is one statement an automated test can check.
 ## Scope
-The files likely to change, and what is out of scope.
+The files likely to change, the places in the app the change applies to, and
+what is out of scope (including any place left out, and why).
 
 ### Feedback
 

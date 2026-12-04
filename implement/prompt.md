@@ -18,7 +18,10 @@ prove it with a test.
    that meets every acceptance criterion (AC1, AC2, ...) in the issue. Match
    the surrounding code: its comment density, naming and idiom. No new
    dependencies. If the change alters behaviour the docs describe, update
-   that part of the docs too.
+   that part of the docs too. Stay within what the issue asks: if the same
+   change would also fit places the issue does not name (another view or
+   mode of the app, for example), do not add them, but list them under
+   `## Open points` in your summary.
 4. Run your test again: it must pass now. Then run the repository's checks
    ({{CHECKS}}) and the whole suite (`{{TESTS_RUN}}`), and fix what they
    report. Look at your change with `git diff` and `git status`: they must

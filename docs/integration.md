@@ -229,6 +229,11 @@ for a bug the test reproduces the problem, for a feature request it checks
 the requested behaviour and fails because the feature is missing. Adding the
 label is the maintainer's decision to have the issue implemented.
 
+Read the issue's acceptance criteria and "Scope" before adding the label: the
+agent implements exactly those, nothing more. If the request should also
+apply somewhere the issue does not name (for example agent chats as well as
+plain chats), edit the issue first.
+
 1. **Check first** (Claude Sonnet, read-only): is the problem still in the
    current code (or the feature still missing), is the issue clear enough to
    act on, and is it a safe change for one pull request? If any answer is no, the run stops and comments on
