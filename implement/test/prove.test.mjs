@@ -4,7 +4,7 @@ import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { prove, parseCheck, criteriaIds, isTestFile } from '../core.mjs';
+import { prove, parseCheck, criteriaIds, isTestFile, prSummary } from '../core.mjs';
 import { parseRepoConfig } from '../../lib/repo-config.mjs';
 
 const CONFIG = parseRepoConfig(`
@@ -83,6 +83,10 @@ test('the independent check counts only a full yes', () => {
   assert.equal(stray.verified, false);
   assert.deepEqual(stray.unrelatedFiles, ['.probe-tmp/probe.mjs']);
   assert.deepEqual(parseCheck(j({ verified: true, testReproducesProblem: true, criteria: [{ id: 'AC1', met: true }], unrelatedFiles: [] })).unrelatedFiles, []);
+  /* a note before the first heading is the agent talking to itself, not the description */
+  assert.equal(prSummary('Those are placeholders the sandbox mounts.\n\n## What changed\nA fix.\n## Open points\nNone'), '## What changed\nA fix.\n## Open points\nNone');
+  assert.equal(prSummary('No headings at all.'), 'No headings at all.');
+  assert.equal(prSummary(''), '');
   assert.deepEqual(criteriaIds('## Acceptance criteria\n- AC1 a\n- AC2 b, see AC1\n## Scope\nAC9'), ['AC1', 'AC2']);
   assert.ok(isTestFile('test/issue-1.test.mjs', 'test/') && isTestFile('tests/test_api.py', 'tests/') && !isTestFile('test/helpers/server.mjs', 'test/'));
 });

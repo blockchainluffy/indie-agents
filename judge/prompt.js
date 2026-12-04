@@ -107,6 +107,9 @@ Numbered, as concrete as the report allows.
 The code path and why it misbehaves; files as path:line. No code blocks.
 ## Acceptance criteria
 AC1, AC2, ... (at most 5). Each is one statement an automated test can check.
+Everything this issue says must happen needs a criterion: the implementation
+is checked against the criteria only. Combine related requirements into one
+criterion rather than leaving one out.
 ## Reproduction test
 Where the test goes (the repository's test folder from the message), what it
 sets up (stand-ins only: no real external services, no secrets), the call it
@@ -125,6 +128,9 @@ What the app does today in this area; files as path:line.
 What should change, described, not coded.
 ## Acceptance criteria
 AC1, AC2, ... (at most 5). Each is one statement an automated test can check.
+Everything this issue says must happen needs a criterion: the implementation
+is checked against the criteria only. Combine related requirements into one
+criterion rather than leaving one out.
 ## Scope
 The files likely to change, the places in the app the change applies to, and
 what is out of scope (including any place left out, and why).
