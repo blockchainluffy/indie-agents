@@ -26,9 +26,12 @@ prove it with a test.
    ({{CHECKS}}) and the whole suite (`{{TESTS_RUN}}`), and fix what they
    report. Look at your change with `git diff` and `git status`: they must
    show only the fix, its test and any docs it updates. Delete every other
-   file you created, such as a helper script or a probe.
+   file you created, such as a helper script or a probe. `git status` may
+   also list files the sandbox puts in place (such as `.bashrc` or
+   `.mcp.json`); they are never committed, so leave them and do not mention
+   them.
 5. End with a short summary in Markdown, which becomes the pull request's
-   description: `## What changed` (files and why), `## How it was checked`
+   description. Start it with the first heading, with nothing before it: `## What changed` (files and why), `## How it was checked`
    (the test you added and what it asserts), and `## Open points` (anything a
    reviewer should look at, or "None").
 

@@ -140,6 +140,16 @@ export function parsePrecheck(text) {
   };
 }
 
+/* The agent's summary as the pull request's description: from its first
+   "## " heading on. Anything before it is the agent talking to itself (a
+   live run opened with a note about the sandbox's placeholder files). A
+   summary without a heading is kept whole. */
+export function prSummary(text) {
+  const s = String(text || '');
+  const m = /^## /m.exec(s);
+  return (m ? s.slice(m.index) : s).trim();
+}
+
 /* the "## Acceptance criteria" ids of an issue body, for the check to answer */
 export function criteriaIds(body) {
   const m = /^##\s+Acceptance criteria\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/mi.exec(String(body || ''));

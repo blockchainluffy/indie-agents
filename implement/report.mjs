@@ -5,6 +5,7 @@
    @mentions in it are defused. */
 import fs from 'node:fs';
 import path from 'node:path';
+import { prSummary } from './core.mjs';
 
 const OUT = '.implement';
 const read = f => JSON.parse(fs.readFileSync(path.join(OUT, f), 'utf8'));
@@ -32,7 +33,7 @@ if (outcome.status === 'proven') {
   fs.writeFileSync(path.join(OUT, 'title.txt'), `${kind}: ${issue.title} (#${issue.number})`);
   const c = outcome.check;
   fs.writeFileSync(path.join(OUT, 'body.md'), [
-    quiet(outcome.summary).trim(), '',
+    quiet(prSummary(outcome.summary)), '',
     '## Proof', '',
     `Regression test: ${outcome.proof.testFiles.map(f => '`' + f + '`').join(', ')}. It fails on the code without this change and passes with it; the repository's checks and whole suite pass.`, '',
     proofTable(outcome.proof), '',
