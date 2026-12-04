@@ -242,8 +242,9 @@ label is the maintainer's decision to have the issue implemented.
    - the new test **passes** with the change;
    - the repository's checks and its whole test suite pass.
 4. **Independent check** (Claude Sonnet): does the test exercise the problem
-   as reported (or the requested feature), and is every acceptance criterion
-   met?
+   as reported (or the requested feature), is every acceptance criterion
+   met, and does the change contain no file that is not part of it (a helper
+   script or probe left behind)?
 5. **One retry** with the failure details, if step 3 or 4 fails.
 6. **End to end** (optional, see [End-to-end tests](#end-to-end-tests)): the
    repository's own tests against real services, run by the workflow with the

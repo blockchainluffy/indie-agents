@@ -78,6 +78,11 @@ test('the independent check counts only a full yes', () => {
   assert.equal(parseCheck(j({ verified: true, testReproducesProblem: true, criteria: [{ id: 'AC1', met: false }] })).verified, false);
   assert.equal(parseCheck(j({ verified: true, testReproducesProblem: true, criteria: [] })).verified, false);
   assert.equal(parseCheck('no json').verified, false);
+  /* a scratch file left in the working tree would be committed with the fix */
+  const stray = parseCheck(j({ verified: true, testReproducesProblem: true, criteria: [{ id: 'AC1', met: true }], unrelatedFiles: ['.probe-tmp/probe.mjs'] }));
+  assert.equal(stray.verified, false);
+  assert.deepEqual(stray.unrelatedFiles, ['.probe-tmp/probe.mjs']);
+  assert.deepEqual(parseCheck(j({ verified: true, testReproducesProblem: true, criteria: [{ id: 'AC1', met: true }], unrelatedFiles: [] })).unrelatedFiles, []);
   assert.deepEqual(criteriaIds('## Acceptance criteria\n- AC1 a\n- AC2 b, see AC1\n## Scope\nAC9'), ['AC1', 'AC2']);
   assert.ok(isTestFile('test/issue-1.test.mjs', 'test/') && isTestFile('tests/test_api.py', 'tests/') && !isTestFile('test/helpers/server.mjs', 'test/'));
 });

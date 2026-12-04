@@ -62,6 +62,7 @@ if (outcome.status === 'proven') {
   if (last.proof && last.proof.steps && last.proof.steps.length) lines.push('', proofTable(last.proof));
   if (outcome.e2e && outcome.e2e.ran !== undefined && (outcome.e2e.ran || !outcome.e2e.ok)) lines.push('', ...e2eLines(outcome.e2e));
   if (last.check && last.check.criteria) lines.push('', ...last.check.criteria.map(x => `${tick(x.met)} **${x.id}**: ${quiet(x.why)}`), ...(last.check.reasons || []).map(r => '- ' + quiet(r)));
+  if (last.check && last.check.unrelatedFiles && last.check.unrelatedFiles.length) lines.push('', '- Files that are not part of the change: ' + last.check.unrelatedFiles.map(f => '`' + quiet(f) + '`').join(', '));
   if (outcome.summary) lines.push('', '<details><summary>What the agent said</summary>', '', quiet(outcome.summary), '', '</details>');
   lines.push('', `See the ${run}.`);
   fs.writeFileSync(path.join(OUT, 'comment.md'), lines.join('\n') + '\n');
