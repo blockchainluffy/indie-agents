@@ -111,16 +111,19 @@ export function runE2E(cwd, config, allSecrets) {
 }
 
 /* The independent check's answer: the LAST ```json block, and it counts as
-   verified only when it says so, says the test reproduces the problem, and
-   every criterion it lists is met. */
+   verified only when it says so, says the test reproduces the problem, every
+   criterion it lists is met, and it names no file that is not part of the
+   fix (a scratch file the agent left in the working tree would otherwise be
+   committed with it). */
 export function parseCheck(text) {
   const block = jsonBlock(text);
   if (block.error) return { verified: false, reasons: [/no ```json/.test(block.error) ? 'the check gave no json verdict' : 'the check verdict does not parse'] };
   const v = block.value || {};
   const criteria = Array.isArray(v.criteria) ? v.criteria.filter(c => c && typeof c.id === 'string').map(c => ({ id: c.id, met: c.met === true, why: String(c.why || '').slice(0, 500) })) : [];
   const reasons = Array.isArray(v.reasons) ? v.reasons.filter(r => typeof r === 'string').map(r => r.slice(0, 500)) : [];
-  const verified = v.verified === true && v.testReproducesProblem === true && criteria.length > 0 && criteria.every(c => c.met);
-  return { verified, testReproducesProblem: v.testReproducesProblem === true, criteria, reasons };
+  const unrelatedFiles = Array.isArray(v.unrelatedFiles) ? v.unrelatedFiles.filter(f => typeof f === 'string' && f.trim()).map(f => f.trim().slice(0, 300)).slice(0, 20) : [];
+  const verified = v.verified === true && v.testReproducesProblem === true && criteria.length > 0 && criteria.every(c => c.met) && !unrelatedFiles.length;
+  return { verified, testReproducesProblem: v.testReproducesProblem === true, criteria, unrelatedFiles, reasons };
 }
 
 /* The check before implementing: the LAST ```json block. It proceeds only on

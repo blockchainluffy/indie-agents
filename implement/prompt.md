@@ -18,10 +18,15 @@ prove it with a test.
    that meets every acceptance criterion (AC1, AC2, ...) in the issue. Match
    the surrounding code: its comment density, naming and idiom. No new
    dependencies. If the change alters behaviour the docs describe, update
-   that part of the docs too.
+   that part of the docs too. Stay within what the issue asks: if the same
+   change would also fit places the issue does not name (another view or
+   mode of the app, for example), do not add them, but list them under
+   `## Open points` in your summary.
 4. Run your test again: it must pass now. Then run the repository's checks
    ({{CHECKS}}) and the whole suite (`{{TESTS_RUN}}`), and fix what they
-   report. Look at your change with `git diff` and `git status`.
+   report. Look at your change with `git diff` and `git status`: they must
+   show only the fix, its test and any docs it updates. Delete every other
+   file you created, such as a helper script or a probe.
 5. End with a short summary in Markdown, which becomes the pull request's
    description: `## What changed` (files and why), `## How it was checked`
    (the test you added and what it asserts), and `## Open points` (anything a

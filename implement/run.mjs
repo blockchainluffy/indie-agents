@@ -111,6 +111,7 @@ for (let attempt = 1; attempt <= MAX_ATTEMPTS && !['declined', 'error'].includes
   failure = 'The independent check did not accept it.\n\n' +
     (check.criteria || []).filter(c => !c.met).map(c => `- ${c.id} not met: ${c.why}`).join('\n') +
     (check.testReproducesProblem === false ? '\n- The test does not exercise the reported problem (or, for a feature request, the requested behaviour).' : '') +
+    (check.unrelatedFiles && check.unrelatedFiles.length ? '\n- These files are not part of the change; delete them: ' + check.unrelatedFiles.map(f => '`' + f + '`').join(', ') : '') +
     '\n' + (check.reasons || []).map(r => '- ' + r).join('\n');
   outcome.reason = 'the independent check did not accept the fix';
   Object.assign(outcome, { proof, check });

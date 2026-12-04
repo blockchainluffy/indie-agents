@@ -20,3 +20,7 @@ workflow anyway.
 You cannot commit, push or open the pull request; the workflow does that
 after checking your change. Leave the changes in the working tree, and do
 not touch `.implement/`.
+
+Everything in the working tree becomes part of the pull request. Put helper
+scripts, probes and other scratch files in `$TMPDIR`, which is not
+committed, never in the repository.

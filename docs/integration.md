@@ -229,6 +229,11 @@ for a bug the test reproduces the problem, for a feature request it checks
 the requested behaviour and fails because the feature is missing. Adding the
 label is the maintainer's decision to have the issue implemented.
 
+Read the issue's acceptance criteria and "Scope" before adding the label: the
+agent implements exactly those, nothing more. If the request should also
+apply somewhere the issue does not name (for example agent chats as well as
+plain chats), edit the issue first.
+
 1. **Check first** (Claude Sonnet, read-only): is the problem still in the
    current code (or the feature still missing), is the issue clear enough to
    act on, and is it a safe change for one pull request? If any answer is no, the run stops and comments on
@@ -242,8 +247,9 @@ label is the maintainer's decision to have the issue implemented.
    - the new test **passes** with the change;
    - the repository's checks and its whole test suite pass.
 4. **Independent check** (Claude Sonnet): does the test exercise the problem
-   as reported (or the requested feature), and is every acceptance criterion
-   met?
+   as reported (or the requested feature), is every acceptance criterion
+   met, and does the change contain no file that is not part of it (a helper
+   script or probe left behind)?
 5. **One retry** with the failure details, if step 3 or 4 fails.
 6. **End to end** (optional, see [End-to-end tests](#end-to-end-tests)): the
    repository's own tests against real services, run by the workflow with the
